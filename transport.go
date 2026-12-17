@@ -19,12 +19,16 @@ import (
 type transportPort struct {
 	remote     link.Peer
 	out        chan []byte
-	maxPayload int // Zero leaves the TCAP codec's own limit in effect.
+	maxPayload int         // Zero leaves the TCAP codec's own limit in effect.
+	eligible   func() bool // Optional nonblocking check of cached link evidence.
 }
 
 func (p *transportPort) Remote() link.Peer { return p.remote }
 
 func (p *transportPort) Send(data []byte) error {
+	if p.eligible != nil && !p.eligible() {
+		return ErrTransport
+	}
 	// Reject a single oversize message before it reaches the writer.
 	// A driver error would retire unrelated dialogues on this peer.
 	if p.maxPayload > 0 && len(data) > p.maxPayload {
@@ -50,22 +54,31 @@ func (n *Node) attachTransport(path link.Path, depth int, caps PeerCapabilities,
 	if n.stopped() {
 		return nil, ErrClosed
 	}
-	if n.peers[path.Remote] != nil {
+	if n.aliasInUseLocked(path.Remote) {
 		return nil, ErrConfig
 	}
-	return n.attachTransportLocked(path, depth, caps, t, 0), nil
+	generation, err := generations.reserve(1)
+	if err != nil {
+		return nil, err
+	}
+	return n.attachTransportLocked(path, depth, caps, t, 0, generation), nil
 }
 
 // The caller holds the node lock and has checked all admission rules.
 // A loopback pair can therefore publish both directions atomically.
-func (n *Node) attachTransportLocked(path link.Path, depth int, caps PeerCapabilities, t link.Transport, maxPayload int) *Peer {
+func (n *Node) newTransportLocked(path link.Path, depth int, caps PeerCapabilities, maxPayload int, generation uint64) (*Peer, *transportPort) {
 	port := &transportPort{
-		remote:     link.Peer{Node: path.Remote, Generation: nextGeneration.Add(1)},
+		remote:     link.Peer{Node: path.Remote, Generation: generation},
 		out:        make(chan []byte, depth),
 		maxPayload: maxPayload,
 	}
 	c := &connection{done: make(chan struct{})}
-	p := n.attachLocked(port, c, caps)
+	return n.attachLocked(port, c, caps), port
+}
+
+func (n *Node) attachTransportLocked(path link.Path, depth int, caps PeerCapabilities, t link.Transport, maxPayload int, generation uint64) *Peer {
+	p, port := n.newTransportLocked(path, depth, caps, maxPayload, generation)
+	c := p.conn
 	joined := make(chan struct{})
 	// A failing worker can initiate retirement. Only the owner below
 	// joins the workers, so neither worker can wait for itself.
@@ -93,21 +106,25 @@ func (n *Node) attachTransportLocked(path link.Path, depth int, caps PeerCapabil
 		<-joined
 	}
 
-	// Holding n.mu until both workers are registered also covers a
-	// driver that fails on its very first read.
-	c.workers.Go(func() {
-		defer stop(true)
-		p.readTransport(t, path)
-	})
-	c.workers.Go(func() {
-		defer stop(true)
-		port.writeTransport(t, path, c.done)
-	})
+	p.startTransportLocked(t, path, port, func() { stop(true) })
 	return p
 }
 
+// The owner registers both workers under the node lock. Even an immediate
+// read failure cannot retire a partially published generation.
+func (p *Peer) startTransportLocked(t link.Transport, path link.Path, port *transportPort, failed func()) {
+	c := p.conn
+	c.workers.Go(func() {
+		defer failed()
+		p.readTransport(t, path)
+	})
+	c.workers.Go(func() {
+		defer failed()
+		port.writeTransport(t, path, c.done)
+	})
+}
+
 func (p *Peer) readTransport(t link.Transport, path link.Path) {
-	from := p.port.Remote()
 	for {
 		select {
 		case <-p.conn.done:
@@ -118,18 +135,27 @@ func (p *Peer) readTransport(t link.Transport, path link.Path) {
 		if err != nil {
 			return
 		}
-		// Never attribute traffic from a different route or association
-		// epoch to this peer, even if its TCAP identifiers match.
-		if frame.Path != path {
-			n := p.node
-			n.mu.Lock()
-			if !n.stopped() && n.peers[p.ID()] == p {
-				n.dropped++
-			}
-			n.mu.Unlock()
-			continue
-		}
-		p.deliver(link.Message{From: from, Data: frame.Data})
+		p.receiveFrame(path, frame)
+	}
+}
+
+// Never attribute traffic from another route or association epoch to the
+// configured peer, even if its TCAP identifiers match.
+func (p *Peer) receiveFrame(path link.Path, frame link.Frame) {
+	if !frame.Malformed && frame.Path == path {
+		p.deliver(link.Message{From: p.port.Remote(), Data: frame.Data})
+		return
+	}
+	n := p.node
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.stopped() || n.peers[p.ID()] != p {
+		return
+	}
+	if frame.Malformed {
+		n.dropLocked(&p.ingress.MalformedFrame)
+	} else {
+		n.dropLocked(&p.ingress.RouteMismatch)
 	}
 }
 

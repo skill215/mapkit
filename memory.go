@@ -40,10 +40,14 @@ func ConnectMemoryWithCapabilities(a, b *Node, depth int, caps PeerCapabilities)
 	if a.stopped() || b.stopped() {
 		return nil, nil, ErrClosed
 	}
-	if a.peers[b.cfg.ID] != nil || b.peers[a.cfg.ID] != nil {
+	if a.aliasInUseLocked(b.cfg.ID) || b.aliasInUseLocked(a.cfg.ID) {
 		return nil, nil, ErrConfig
 	}
-	left, right, err := memory.Pair(a.cfg.ID, b.cfg.ID, nextGeneration.Add(1), depth)
+	generation, err := generations.reserve(1)
+	if err != nil {
+		return nil, nil, err
+	}
+	left, right, err := memory.Pair(a.cfg.ID, b.cfg.ID, generation, depth)
 	if err != nil {
 		return nil, nil, ErrConfig
 	}

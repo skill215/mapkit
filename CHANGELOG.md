@@ -8,6 +8,48 @@ SPDX-AI-Date: 2026-12-17
 
 # Changelog
 
+## Unreleased
+
+### v0.2.0 candidate
+
+The candidate keeps the v0.1.0 declarations and the Go 1.27.5 toolchain.
+Existing callers can keep their Start, Submit and synchronous APIs. The
+new [correlation example](examples/correlation/main.go) shows how to
+use a memory pair with overlapping calls, reverse replies and cancellation.
+The [qualification record](docs/validation.md#k9-local-qualification)
+separates local checks from publication and interoperability.
+
+- Added [OpenSIGTRAN](docs/sigtran-endpoint.md) for Linux builds with
+  `mapkit_sctp`. A Node can reserve a peer alias during asynchronous
+  setup, observe local readiness, exchange MAP calls on a dedicated
+  association and join shutdown. An SGP can withdraw its destination.
+  [Two-process tests](docs/validation.md#k62-both-sctp-orientations)
+  cover both SCTP orientations, both MAP initiators, all six operations,
+  overlapping dialogues, link loss and capability changes on reconnect.
+
+- Fixed a race in the unreleased single-ended driver. Once a worker
+  records loss of eligibility, a healthy sample cannot re-enable that
+  generation. [Routing and retirement tests](docs/validation.md#k63-routing-and-retirement)
+  cover local refusal, live destination and AS loss, stale handles and
+  five dedicated associations sharing application Nodes.
+
+- Added [discard diagnostics](docs/diagnostics.md). Inspect component
+  forms offline and read fixed-size counts for unverified ingress and
+  verified peer traffic. Existing decoder errors keep their identities.
+
+- Added [Call.Info and CallInfo](docs/call-identity.md) to all six MAP
+  call families. BeginEnqueued records the first local submission
+  independently of the final outcome. Existing calling signatures remain
+  unchanged.
+- Prevented link generation reuse at exhaustion. A Linux loopback pair
+  reserves both local generations together.
+
+The optional Linux profile uses one dedicated association per Peer,
+one Invoke per dialogue and a single UDT per message. The application
+owns authorization, retries and route selection. Shared associations,
+transparent gateway forwarding and automatic replay remain out of scope.
+Independent peer interoperability and mapsim migration remain unverified.
+
 ## v0.1.0 · 2026-12-17
 
 The first release supports six MAP SMS procedures in both roles. Install

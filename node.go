@@ -7,8 +7,8 @@
 // Package mapkit provides typed GSM MAP exchanges. The current runtime
 // supports SRI-SM, MT/MO ForwardSM, AlertServiceCentre,
 // ReportSM-DeliveryStatus and ReadyForSM over bounded in-memory links.
-// On Linux the mapkit_sctp build tag also enables an isolated SIGTRAN
-// loopback pair for protocol testing.
+// On Linux the mapkit_sctp build tag also enables single-ended SIGTRAN
+// links and an isolated loopback pair for protocol testing.
 package mapkit
 
 import (
@@ -51,18 +51,21 @@ type Config struct {
 // Node owns independent inbound and outbound work for one local endpoint.
 // Construct it with NewNode and close it when all peers are done.
 type Node struct {
-	cfg       Config
-	calls     *dialogue.Table
-	mu        sync.Mutex
-	peers     map[string]*Peer
-	active    map[requestKey]*inbound
-	accepted  map[codec.TransactionID]*inbound
-	queue     list.List
-	ready     chan struct{}
-	closed    chan struct{}
-	closeOnce sync.Once
-	links     sync.WaitGroup
-	dropped   uint64
+	cfg   Config
+	calls *dialogue.Table
+	mu    sync.Mutex
+	peers map[string]*Peer
+	// Reservations cover asynchronous setup through the last worker exit.
+	// Each callback only signals retirement with mu held.
+	reservations map[string]func()
+	active       map[requestKey]*inbound
+	accepted     map[codec.TransactionID]*inbound
+	queue        list.List
+	ready        chan struct{}
+	closed       chan struct{}
+	closeOnce    sync.Once
+	links        sync.WaitGroup
+	dropped      uint64
 }
 
 // NewNode creates an endpoint without starting a listener or worker.
@@ -121,6 +124,9 @@ func (n *Node) Close() {
 	n.closeOnce.Do(func() {
 		n.mu.Lock()
 		close(n.closed)
+		for _, stop := range n.reservations {
+			stop()
+		}
 		peers := make([]*Peer, 0, len(n.peers))
 		for _, p := range n.peers {
 			peers = append(peers, p)
@@ -131,6 +137,10 @@ func (n *Node) Close() {
 		}
 		n.links.Wait()
 	})
+}
+
+func (n *Node) aliasInUseLocked(id string) bool {
+	return n.peers[id] != nil || n.reservations[id] != nil
 }
 
 func (n *Node) stopped() bool {
@@ -149,6 +159,8 @@ type Peer struct {
 	port         link.Sender
 	conn         *connection
 	transport    TransportStats // Protected by node.mu.
+	discards     DiscardStats   // Verified peer traffic, protected by node.mu.
+	ingress      IngressStats   // Local port observations, protected by node.mu.
 }
 
 // ID identifies the adjacent peer on this link.
@@ -170,13 +182,32 @@ func (p *Peer) SubmitSRISM(ctx context.Context, req SRISMRequest) (<-chan SRISMO
 // application access to mutable transaction state.
 type SRISMCall = Call[SRISMReply]
 
+// CallInfo records the initiating endpoint and original Begin. For a memory
+// link, swap LocalID and PeerID to match InboundInfo. Verify the procedure
+// against the inbound type separately. SIGTRAN generations are local.
+type CallInfo struct {
+	LocalID       string
+	PeerID        string
+	Generation    uint64
+	TransactionID codec.TransactionID // Exact local OTID octets, including leading zeros.
+	InvokeID      int8
+	Procedure     Procedure // Distinguishes MT and MO on a ForwardSMCall.
+	// BeginEnqueued reports whether the first local Send accepted the Begin.
+	// It is independent of identity, transport writes, delivery and completion.
+	BeginEnqueued bool
+}
+
 // Call owns one typed completion and the right to abort a live invoke.
 type Call[R any] struct {
 	peer     *Peer
-	id       codec.TransactionID
+	info     CallInfo
 	done     <-chan codec.Outcome[R]
 	accepted <-chan struct{}
 }
+
+// Info returns a copy of the snapshot fixed before Start returns.
+// It remains available after Done, peer closure and reconnection.
+func (c *Call[R]) Info() CallInfo { return c.info }
 
 // Done returns the same one-shot outcome stream as the corresponding Submit method.
 func (c *Call[R]) Done() <-chan codec.Outcome[R] { return c.done }
@@ -199,7 +230,7 @@ func (c *Call[R]) Abort(ctx context.Context, reason UserAbort) error {
 	if n.stopped() || n.peers[p.ID()] != p {
 		return ErrClosed
 	}
-	err := n.calls.AbortInvoke(ctx, p.sender(), c.id, reason)
+	err := n.calls.AbortInvoke(ctx, p.sender(), c.info.TransactionID, reason)
 	if err == dialogue.ErrUnmatched {
 		return ErrDecided
 	}
@@ -225,10 +256,19 @@ func startCall[R any](p *Peer, start func(*Node) (dialogue.CallOf[R], error)) (*
 	if err != nil {
 		return nil, err
 	}
-	if err = p.sender().Send(call.Begin); err != nil {
-		n.calls.SendFailed(p.port.Remote(), call.OTID)
+	// Cancellation or expiry can complete the invoke even during submission.
+	// Preserve the original binding and observe Send independently of Done.
+	remote := p.port.Remote()
+	enqueued := p.sender().Send(call.Begin) == nil
+	if !enqueued {
+		n.calls.SendFailed(remote, call.OTID)
 	}
-	return &Call[R]{peer: p, id: call.OTID, done: call.Done, accepted: call.Accepted}, nil
+	info := CallInfo{
+		LocalID: n.cfg.ID, PeerID: remote.Node, Generation: remote.Generation,
+		TransactionID: call.OTID, InvokeID: call.InvokeID, Procedure: call.Profile,
+		BeginEnqueued: enqueued,
+	}
+	return &Call[R]{peer: p, info: info, done: call.Done, accepted: call.Accepted}, nil
 }
 
 // SendRoutingInfoForSM waits for the outcome. A MAP error is a typed reply.

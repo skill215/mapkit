@@ -7,6 +7,7 @@
 package mapkit
 
 import (
+	"math"
 	"sync"
 	"sync/atomic"
 
@@ -19,7 +20,23 @@ type PeerCapabilities struct {
 	SMServingNodeLists bool // Release 19 ReportSM-DeliveryStatus additions.
 }
 
-var nextGeneration atomic.Uint64
+type generationSource struct{ last atomic.Uint64 }
+
+var generations generationSource
+
+// reserve returns the first of count consecutive, nonzero generations.
+// A loopback pair needs two local identities or no attachment at all.
+func (s *generationSource) reserve(count uint64) (uint64, error) {
+	for {
+		last := s.last.Load()
+		if count == 0 || count > math.MaxUint64-last {
+			return 0, ErrExhausted
+		}
+		if s.last.CompareAndSwap(last, last+count) {
+			return last + 1, nil
+		}
+	}
+}
 
 // TransportStats describes one peer generation. Counters describe local
 // submissions, not delivery. Partial is also counted by the End refusal.
@@ -73,6 +90,8 @@ type connection struct {
 func (n *Node) attachLocked(port link.Sender, c *connection, caps PeerCapabilities) *Peer {
 	p := &Peer{node: n, port: port, conn: c, capabilities: caps}
 	p.transport.Generation = port.Remote().Generation
+	p.discards.Generation = p.transport.Generation
+	p.ingress.Generation = p.transport.Generation
 	n.peers[p.ID()] = p
 	// The generation remains counted after removal until its workers exit.
 	n.links.Add(1)

@@ -44,6 +44,46 @@ on the root package.
 CI runs a short correctness check under the race detector. Its times
 are unsuitable for comparisons. There is no release throughput threshold.
 
+## K9 comparison with v0.1.0
+
+On 2026-12-17 the [development tree](validation.md#k9-local-qualification)
+and the v0.1.0 release at `c1eb336be0d189ce2a88d2170ca9219f3863db0a`
+ran all 85 workloads on the same Linux amd64 WSL host with an AMD Ryzen
+7 6800H, 16 logical CPUs available and Go 1.27.5. Use the command above
+with `-count=1` five times per tree. Alternate which tree runs first
+each round. Keep fuzzing, race and guest runs separate from timing.
+The table shows per-case medians. The median of the 85 relative time
+changes was −1.0%. This single-host sample provides no throughput guarantee.
+
+| Workload | v0.1.0 ns/op | K9 ns/op | v0.1.0 → K9 B/op | v0.1.0 → K9 allocs/op |
+| --- | ---: | ---: | ---: | ---: |
+| SRI-SM Begin decode | 34,333 | 32,716 | 19,480 → 19,480 | 180 → 180 |
+| SRI-SM result in Continue decode | 44,345 | 49,047 | 24,544 → 24,544 | 223 → 223 |
+| SRI-SM direct in memory | 230,171 | 224,933 | 53,897 → 53,950 | 623 → 623 |
+| SRI-SM Continue then End | 223,935 | 238,486 | 54,137 → 54,127 | 623 → 623 |
+| SRI-SM window of 16 | 89,029 | 85,477 | 53,699 → 53,729 | 623 → 623 |
+| MT-ForwardSM | 217,703 | 213,028 | 49,723 → 49,746 | 590 → 590 |
+| MO-ForwardSM | 216,038 | 207,517 | 49,270 → 49,321 | 598 → 598 |
+| AlertServiceCentre | 212,850 | 196,851 | 46,127 → 46,144 | 546 → 546 |
+| ReportSM-DeliveryStatus | 196,789 | 194,576 | 46,526 → 46,613 | 554 → 554 |
+| ReadyForSM | 195,568 | 198,111 | 45,520 → 45,554 | 543 → 543 |
+| Transport attach and close | 3,110 | 3,114 | 1,424 → 1,536 | 20 → 21 |
+
+The only higher median allocation count was in
+[TransportLifecycle](../transport_test.go). That workload attaches
+and closes a fresh socket-free transport each iteration. The extra
+112 bytes and one allocation apply to that lifecycle. None of the
+steady-state request benchmarks added a median allocation.
+
+The first pass showed a 10.6% increase in Continue result decode time
+and 6.5% in the memory Continue exchange. A follow-up isolated those
+two cases for ten alternating one-second samples per tree at four CPUs.
+Decode medians were 44,297.5 and 43,607.5 ns/op. Memory exchange medians
+were 222,789.5 and 219,865.5 ns/op. Candidate decode samples ranged from
+42,810 to 112,776 ns/op. The direction changed between runs, so these
+measurements cannot establish a stable speed change. Retain both cases
+in future comparisons.
+
 ## Offline codec
 
 One operation encodes or decodes a complete frame, including TCAP and MAP.

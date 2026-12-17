@@ -90,7 +90,7 @@ an Abort. For [manual dispatch](docs/usage.md#api-and-lifecycle), use `Node.Rece
 ## Examples
 
 From a checkout, run the [default examples](examples) with `go run ./examples/<name>`.
-All ten use synthetic data and run without a signaling network.
+All eleven use synthetic data and run without a signaling network.
 
 **HSS and IP-SM-GW routing** · [Sequence diagram and 3GPP TS 23.204 §6.4](examples/hss/README.md#3gpp-procedure)
 
@@ -104,6 +104,7 @@ and MSC number. It returns a correlation ID and its own number to the
 SMS-GMSC. The example models the initial handoff locally.
 
 - [routing](examples/routing/main.go) — Decide whether a returned number identifies an MSC.
+- [correlation](examples/correlation/main.go) — Match identical requests, reverse the responses and cancel one call using the v0.2.0 development API.
 - [failures](examples/failures/main.go) — Handle TCAP Abort, dialogue refusal and component Reject.
 - [sms](examples/sms/main.go) — Encode a two-part SMS-DELIVER and a binary SMS-SUBMIT.
 - [sigtran](examples/sigtran/main.go) — Wrap a TCAP frame and inspect a returned SCCP message.
@@ -125,6 +126,7 @@ A successful reply can omit the operation code. See the [codec guide](docs/usage
 
 - **In memory** — `ConnectMemory` links two nodes with bounded queues. Both peers exchange encoded TCAP messages.
 - **Linux SIGTRAN loopback** — [Run the optional example](docs/usage.md#try-sri-sm-over-linux-loopback) on an isolated kernel with native SCTP. The `mapkit_sctp` build uses two local endpoints on `127.0.0.1`.
+- **Single-ended SIGTRAN · unreleased** — [Open one side of an association](docs/usage.md#open-one-side-of-a-sigtran-association) with `OpenSIGTRAN`. Either side can dial or initiate MAP calls. Linux tests cover [144 cases across six operations](docs/validation.md#k62-both-sctp-orientations) and [failure isolation across five links](docs/validation.md#k63-routing-and-retirement).
 
 > [!IMPORTANT]
 > v0.1.0 supports one Invoke per TCAP dialogue. The Linux driver is limited
@@ -147,9 +149,13 @@ vectors, memory exchanges, Linux loopback and independent peers.
 
 ## Documentation
 
+**In development** · [Call identity and local enqueue evidence](docs/call-identity.md),
+[discard diagnostics](docs/diagnostics.md) and [single-ended SIGTRAN](docs/sigtran-endpoint.md) are available in the working
+tree for v0.2.0. The quick start uses v0.1.0.
+
 - **Integration** · [Usage guide](docs/usage.md) · [Go reference](https://pkg.go.dev/github.com/skill215/mapkit) · [v0.1.0 API](docs/api-v0.1.0.md) · [Architecture](docs/architecture.md) · [TCAP failures](docs/tcap-failures.md)
 - **Protocol** · [SRI-SM fields](docs/srism-fields.md) · [SMS TPDUs](docs/sms.md) · [SIGTRAN](docs/sigtran.md) · [TS 29.002 V19.1.0 and V17.3.0](docs/roadmap/v0.1.0.md#scope)
-- **Project** · [Changelog](CHANGELOG.md) · [Roadmap](docs/roadmap/v0.1.0.md) · [Release checks](docs/release-readiness.md) · [AI disclosure](AI_DISCLOSURE.md) · [Apache-2.0](LICENSE)
+- **Project** · [Changelog](CHANGELOG.md) · [v0.2.0 plan](docs/roadmap/v0.2.0.md) · [Release checks](docs/release-readiness.md) · [AI disclosure](AI_DISCLOSURE.md) · [Apache-2.0](LICENSE)
 
 Use keyed struct literals while the v0 API evolves. For bug reports,
 include the Go version, platform and a minimal synthetic

@@ -32,6 +32,25 @@ func declarations(t *testing.T, source string) lines {
 	return got
 }
 
+func TestReleasedDeclarations(t *testing.T) {
+	const common = "pkg | func Start()"
+	const driver = "pkg | func Connect()"
+	const baseline = common + "\n" + linuxHeading + "\n" + driver
+	base := lines{common: true, "pkg | func Info()": true}
+	linux := lines{driver: true, common: true}
+	if err := checkReleased(baseline, base, linux); err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{common, linuxHeading, common + linuxHeading,
+		strings.Replace(baseline, "Start()", "Start(int)", 1),
+		strings.Replace(baseline, "Connect()", "Connect(int)", 1),
+		driver + "\n" + linuxHeading + "\n" + common} {
+		if checkReleased(invalid, base, linux) == nil {
+			t.Fatalf("accepted incompatible baseline %q", invalid)
+		}
+	}
+}
+
 func TestPublicSurface(t *testing.T) {
 	const src = `package fixture
 	const First = 1 << 2

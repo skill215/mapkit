@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Sequencing, late frames, peer generation isolation and closure deadlines on a memory link.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-17
 
 package mapkit
 
@@ -42,7 +42,13 @@ func memoryPeers(t *testing.T) (*Peer, *Peer) {
 // duplicated independently of the public handler's automatic closure.
 func manualResponse(t *testing.T, ctx context.Context, p, q *Peer) (<-chan SRISMOutcome, codec.SRISMResponse) {
 	t.Helper()
-	done, err := p.SubmitSRISM(ctx, syntheticQuery)
+	call, r := manualCall(t, ctx, p, q)
+	return call.Done(), r
+}
+
+func manualCall(t *testing.T, ctx context.Context, p, q *Peer) (*SRISMCall, codec.SRISMResponse) {
+	t.Helper()
+	call, err := p.StartSRISM(ctx, syntheticQuery)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +59,7 @@ func manualResponse(t *testing.T, ctx context.Context, p, q *Peer) (<-chan SRISM
 	if err := in.Ignore(); err != nil {
 		t.Fatal(err)
 	}
-	return done, codec.SRISMResponse{Kind: codec.Continue, DTID: in.Info().TransactionID, OTID: "\x00\xbe\x01", Accept: true}
+	return call, codec.SRISMResponse{Kind: codec.Continue, DTID: in.Info().TransactionID, OTID: "\x00\xbe\x01", Accept: true}
 }
 
 func sendFrame(t *testing.T, q *Peer, r codec.SRISMResponse) {
@@ -91,7 +97,8 @@ func TestWaitForEnd(t *testing.T) {
 				a := p.node
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
-				done, r := manualResponse(t, ctx, p, q)
+				call, r := manualCall(t, ctx, p, q)
+				done, original := call.Done(), call.Info()
 				time.Sleep(800 * time.Millisecond)
 				r.InvokeID, r.Reply = 1, UnknownSubscriber{}
 				sendFrame(t, q, r)
@@ -129,6 +136,9 @@ func TestWaitForEnd(t *testing.T) {
 				}
 				if _, ok := <-done; ok {
 					t.Fatal("republished outcome")
+				}
+				if original.TransactionID != r.DTID || !original.BeginEnqueued || call.Info() != original {
+					t.Fatal("closure changed the original Begin identity")
 				}
 				if mode == "end" || mode == "timeout" {
 					next, fresh := manualResponse(t, t.Context(), p, q)
@@ -403,6 +413,9 @@ func TestPeerOTIDAcrossDirections(t *testing.T) {
 		sendBegin()
 		if got := p.node.Stats(); got != (Stats{Pending: 1, Dialogues: 1, Dropped: 2}) {
 			t.Fatal(got)
+		}
+		if got := p.DiscardStats(); got != (DiscardStats{Generation: p.TransportStats().Generation, DuplicateBegin: 1, Other: 1}) {
+			t.Fatal("collision direction lost", got)
 		}
 		sendFrame(t, q, codec.SRISMResponse{Kind: codec.End, DTID: accept.DTID, InvokeID: 1, Reply: UnknownSubscriber{}})
 		checkOutcome(t, done, SRISMOutcome{Reply: UnknownSubscriber{}})

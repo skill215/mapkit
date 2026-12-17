@@ -194,6 +194,10 @@ func TestSIGTRANLoopbackIngress(t *testing.T) {
 	if s := a.Stats(); s != (Stats{Dropped: 2}) || l.Status().Notices != 1 {
 		t.Fatal(s, l.Status())
 	}
+	g := asp.TransportStats().Generation
+	if asp.IngressStats() != (IngressStats{Generation: g, RouteMismatch: 2}) || asp.DiscardStats() != (DiscardStats{Generation: g}) {
+		t.Fatal(asp.IngressStats(), asp.DiscardStats())
+	}
 }
 
 func TestSIGTRANLoopbackBoundaries(t *testing.T) {

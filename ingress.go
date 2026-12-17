@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: TCAP classification, transaction-bound response decoding and generation-scoped admission.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-17
 
 package mapkit
 
@@ -23,12 +23,12 @@ func (p *Peer) resolveBackward(from link.Peer, env codec.Envelope) (dialogue.Pro
 		return 0, false
 	}
 	if from != p.port.Remote() {
-		n.dropped++
+		n.dropLocked(&p.ingress.RouteMismatch)
 		return 0, false
 	}
 	if in := n.accepted[env.DTID()]; in != nil {
 		if in.key.peer != p || !env.IsEmptyEnd() {
-			n.dropped++
+			n.dropLocked(&p.discards.Other)
 		} else if in.availableLocked() == nil {
 			in.finishLocked(ErrMissingReply)
 		}
@@ -41,6 +41,7 @@ func (p *Peer) resolveBackward(from link.Peer, env codec.Envelope) (dialogue.Pro
 // because retirement may have raced decoding.
 func (p *Peer) deliver(msg link.Message) {
 	env, err := codec.ParseEnvelope(msg.Data)
+	parseFailed := err != nil
 	var request any
 	var id int8
 	var r dialogue.Response
@@ -114,20 +115,28 @@ func (p *Peer) deliver(msg link.Message) {
 			err = codec.ErrTCAP
 		}
 	}
+	var inspection codec.EnvelopeInspection
+	if err != nil && !parseFailed {
+		inspection = env.Inspect()
+	}
 	n := p.node
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.stopped() || n.peers[p.ID()] != p {
 		return
 	}
-	if err != nil || msg.From != p.port.Remote() {
-		n.dropped++
+	if msg.From != p.port.Remote() {
+		n.dropLocked(&p.ingress.RouteMismatch)
+		return
+	}
+	if err != nil {
+		p.dropDecodeLocked(parseFailed, inspection)
 		return
 	}
 	switch env.Kind() {
 	case codec.Begin:
 		if n.calls.HasRemote(msg.From, env.OTID()) {
-			n.dropped++
+			n.dropLocked(&p.discards.DuplicateBegin)
 			return
 		}
 		n.admitLocked(p, env.OTID(), id, request)
@@ -136,7 +145,7 @@ func (p *Peer) deliver(msg link.Message) {
 		if in := n.accepted[abort.DTID]; in != nil {
 			_, refused := abort.Cause.(DialogueRefusal)
 			if in.key.peer != p || refused {
-				n.dropped++
+				n.dropLocked(&p.discards.Other)
 				return
 			}
 			if in.availableLocked() == nil {
@@ -147,7 +156,7 @@ func (p *Peer) deliver(msg link.Message) {
 		err = n.calls.ReceiveAbort(msg.From, abort)
 	case codec.Continue, codec.End:
 		if r.Kind == codec.Continue && n.active[requestKey{p, r.OTID}] != nil {
-			n.dropped++
+			n.dropLocked(&p.discards.Other)
 			return
 		}
 		err = n.calls.Apply(msg.From, r)
@@ -155,6 +164,6 @@ func (p *Peer) deliver(msg link.Message) {
 	// Peer failures are delivered outcomes. The table counts unmatched
 	// identities and resolves races with local cancellation or expiry.
 	if err == codec.ErrDialogue || err == codec.ErrComponent || err == codec.ErrTCAP || err == codec.ErrParameter {
-		n.dropped++
+		n.dropLocked(&p.discards.Other)
 	}
 }

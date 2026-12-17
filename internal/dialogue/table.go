@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Outbound dialogue ownership, procedure binding and one-shot MAP completion.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-17
 
 // Package dialogue owns TCAP transaction lifetimes for one local endpoint.
 package dialogue
@@ -35,6 +35,8 @@ var (
 type Call = CallOf[codec.SRISMReply]
 type CallOf[R any] struct {
 	OTID     codec.TransactionID
+	InvokeID int8
+	Profile  Profile
 	Begin    []byte
 	Done     <-chan codec.Outcome[R]
 	Accepted <-chan struct{}
@@ -133,30 +135,30 @@ func (t *Table) HasRemote(peer link.Peer, id codec.TransactionID) bool {
 // Start admits one SRI-SM. The link owner admits only current generations
 // and must report a failed send or a disconnect.
 func (t *Table) Start(ctx context.Context, peer link.Peer, request codec.SRISMRequest, timeout time.Duration) (Call, error) {
-	return startTransaction(t, ctx, peer, timeout, GatewayV3SRISM, Constraints{SMSFSupport: request.SMSFSupport}, func(id codec.TransactionID) ([]byte, error) {
-		return (codec.SRISMBegin{OTID: id, InvokeID: 1, Request: request}).Marshal()
+	return startTransaction(t, ctx, peer, timeout, GatewayV3SRISM, Constraints{SMSFSupport: request.SMSFSupport}, func(id codec.TransactionID, invokeID int8) ([]byte, error) {
+		return (codec.SRISMBegin{OTID: id, InvokeID: invokeID, Request: request}).Marshal()
 	}, func(out completion) codec.SRISMReply { return out.srism })
 }
 
 // StartReady reserves a single ReadyForSM Invoke under mwdMngtContext-v3.
 func (t *Table) StartReady(ctx context.Context, peer link.Peer, request codec.ReadyForSMRequest, timeout time.Duration) (CallOf[codec.ReadyForSMReply], error) {
-	return startTransaction(t, ctx, peer, timeout, codec.MWDManagementV3, Constraints{}, func(id codec.TransactionID) ([]byte, error) {
-		return (codec.ReadyForSMBegin{OTID: id, InvokeID: 1, Request: request}).Marshal()
+	return startTransaction(t, ctx, peer, timeout, codec.MWDManagementV3, Constraints{}, func(id codec.TransactionID, invokeID int8) ([]byte, error) {
+		return (codec.ReadyForSMBegin{OTID: id, InvokeID: invokeID, Request: request}).Marshal()
 	}, func(out completion) codec.ReadyForSMReply { return out.ready })
 }
 
 // StartReport binds operation 47 independently of operation 45.
 func (t *Table) StartReport(ctx context.Context, peer link.Peer, request codec.ReportSMDeliveryStatusRequest, timeout time.Duration) (CallOf[codec.ReportSMDeliveryStatusReply], error) {
 	limits := Constraints{FailedSMServingNodes: request.FailedSMServingNodes.Present()}
-	return startTransaction(t, ctx, peer, timeout, codec.GatewayV3ReportSMDeliveryStatus, limits, func(id codec.TransactionID) ([]byte, error) {
-		return (codec.ReportSMDeliveryStatusBegin{OTID: id, InvokeID: 1, Request: request}).Marshal()
+	return startTransaction(t, ctx, peer, timeout, codec.GatewayV3ReportSMDeliveryStatus, limits, func(id codec.TransactionID, invokeID int8) ([]byte, error) {
+		return (codec.ReportSMDeliveryStatusBegin{OTID: id, InvokeID: invokeID, Request: request}).Marshal()
 	}, func(out completion) codec.ReportSMDeliveryStatusReply { return out.report })
 }
 
 // StartAlert binds an alert to its v2 context before sending the Begin.
 func (t *Table) StartAlert(ctx context.Context, peer link.Peer, request codec.AlertServiceCentreRequest, timeout time.Duration) (CallOf[codec.AlertServiceCentreReply], error) {
-	return startTransaction(t, ctx, peer, timeout, codec.AlertV2, Constraints{}, func(id codec.TransactionID) ([]byte, error) {
-		return (codec.AlertServiceCentreBegin{OTID: id, InvokeID: 1, Request: request}).Marshal()
+	return startTransaction(t, ctx, peer, timeout, codec.AlertV2, Constraints{}, func(id codec.TransactionID, invokeID int8) ([]byte, error) {
+		return (codec.AlertServiceCentreBegin{OTID: id, InvokeID: invokeID, Request: request}).Marshal()
 	}, func(out completion) codec.AlertServiceCentreReply { return out.alert })
 }
 
@@ -170,12 +172,12 @@ func (t *Table) StartForward(ctx context.Context, peer link.Peer, request codec.
 	default:
 		return CallOf[codec.ForwardSMReply]{}, codec.ErrParameter
 	}
-	return startTransaction(t, ctx, peer, timeout, request.Procedure(), limits, func(id codec.TransactionID) ([]byte, error) {
-		return (codec.ForwardSMBegin{OTID: id, InvokeID: 1, Request: request}).Marshal()
+	return startTransaction(t, ctx, peer, timeout, request.Procedure(), limits, func(id codec.TransactionID, invokeID int8) ([]byte, error) {
+		return (codec.ForwardSMBegin{OTID: id, InvokeID: invokeID, Request: request}).Marshal()
 	}, func(out completion) codec.ForwardSMReply { return out.forward })
 }
 
-func startTransaction[R any](t *Table, ctx context.Context, peer link.Peer, timeout time.Duration, profile Profile, limits Constraints, marshal func(codec.TransactionID) ([]byte, error), reply func(completion) R) (CallOf[R], error) {
+func startTransaction[R any](t *Table, ctx context.Context, peer link.Peer, timeout time.Duration, profile Profile, limits Constraints, marshal func(codec.TransactionID, int8) ([]byte, error), reply func(completion) R) (CallOf[R], error) {
 	if peer.Node == "" || peer.Generation == 0 || timeout <= 0 {
 		return CallOf[R]{}, ErrInvalid
 	}
@@ -191,13 +193,14 @@ func startTransaction[R any](t *Table, ctx context.Context, peer link.Peer, time
 	if err != nil {
 		return CallOf[R]{}, err
 	}
-	wire, err := marshal(id)
+	const invokeID int8 = 1 // One Invoke per dialogue.
+	wire, err := marshal(id, invokeID)
 	if err != nil {
 		return CallOf[R]{}, err
 	}
 	t.last++
 	done := make(chan codec.Outcome[R], 1)
-	call := &invoke{id: 1, ctx: ctx, constraints: limits, accepted: make(chan struct{}), publish: func(out completion) {
+	call := &invoke{id: invokeID, ctx: ctx, constraints: limits, accepted: make(chan struct{}), publish: func(out completion) {
 		done <- codec.Outcome[R]{Reply: reply(out), Err: out.Err}
 		close(done)
 	}}
@@ -213,7 +216,7 @@ func startTransaction[R any](t *Table, ctx context.Context, peer link.Peer, time
 		}
 	})
 	call.stopCancel = context.AfterFunc(ctx, func() { t.failInvoke(peer, id, ctx.Err()) })
-	return CallOf[R]{OTID: id, Begin: wire, Done: done, Accepted: call.accepted}, nil
+	return CallOf[R]{OTID: id, InvokeID: invokeID, Profile: profile, Begin: wire, Done: done, Accepted: call.accepted}, nil
 }
 
 // Resolve selects the decoder for a backward envelope and counts unmatched

@@ -1,7 +1,7 @@
 # SPDX-AI-Disclosure: ai-generated
 # SPDX-AI-Model: GPT-6
 # SPDX-AI-Provider: OpenAI
-# SPDX-AI-Scope: Go acceptance, consumer checks and publication of the verified v0.1.0 tag.
+# SPDX-AI-Scope: Go acceptance, previous release compatibility and publication of the verified v0.2.0 tag.
 # SPDX-AI-Date: 2026-12-17
 
 name: Offline acceptance
@@ -30,6 +30,8 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          # The compatibility check reads the pinned v0.1.0 Git objects.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
@@ -53,7 +55,7 @@ jobs:
       - name: Compare the default and optional public API with the candidate
         run: |
           go run -mod=readonly ./internal/apicheck > "$RUNNER_TEMP/mapkit-api.md"
-          diff -u docs/api-v0.1.0.md "$RUNNER_TEMP/mapkit-api.md"
+          diff -u docs/api-v0.2.0.md "$RUNNER_TEMP/mapkit-api.md"
       - run: go vet -mod=readonly ./...
       - run: go test -mod=readonly -count=1 -timeout=90s ./...
       - run: go test -mod=readonly -race -count=1 -timeout=90s ./...
@@ -64,6 +66,10 @@ jobs:
           go build -mod=readonly -tags mapkit_sctp ./...
           go vet -mod=readonly -tags mapkit_sctp ./...
           go test -mod=readonly -tags mapkit_sctp -race -count=10 -shuffle=on -run='^TestSIGTRAN' -skip='^TestSIGTRANLoopback' -timeout=90s .
+      - name: Check call identity, enqueue races and concurrent registration
+        run: go test -mod=readonly -race -run='^Test(CallInfo|WaitForEnd|ProcedureMatrixMemory|TransportOversizedIsolation)' -shuffle=on -count=20 -timeout=120s .
+      - name: Check component inspection, discard accounting and retirement
+        run: go test -mod=readonly -race -run='^Test(Inspect|Discard|UnsupportedComponents|TransportPathBinding|PeerOTID|RejectBinding|CallInfoCapacityDrop)' -shuffle=on -count=20 -timeout=120s . ./codec
       - name: Repeat dispatch, worker isolation and socket-free transport checks
         run: go test -mod=readonly -race -run='^Test(Transport|Procedure|Serve|HandlerExit|AbortedHandler|BoundedWorkers)' -shuffle=on -count=100 -timeout=120s .
       - name: Exercise benchmark workloads under the race detector
@@ -72,15 +78,17 @@ jobs:
         env:
           MAPKIT_LOAD_ROUNDS: "100"
         run: go test -mod=readonly -race -run='^TestMixedLoad' -shuffle=on -count=3 -timeout=90s .
-      - name: Verify commit isolation and a consumer without replacements
+      - name: Verify commit isolation and unchanged v0.1.0 clients against the candidate
         run: |
           python3 -B scripts/test_check_candidate.py -v
           python3 scripts/check_candidate.py
       - name: Fuzz offline SCCP and M3UA DATA
         run: go test -mod=readonly ./sigtran -run='^$' -fuzz=FuzzSIGTRAN -fuzztime=100000x -parallel=2
         timeout-minutes: 10
-      - name: Fuzz offline SRI-SM decoding
-        run: go test -mod=readonly ./codec -run='^$' -fuzz=FuzzSRISM -fuzztime=100000x -parallel=2
+      - name: Fuzz offline component inspection and SRI-SM decoding
+        run: |
+          go test -mod=readonly ./codec -run='^$' -fuzz='^FuzzInspectComponents$' -fuzztime=100000x -parallel=2
+          go test -mod=readonly ./codec -run='^$' -fuzz=FuzzSRISM -fuzztime=100000x -parallel=2
         timeout-minutes: 10
       - name: Fuzz readiness, reports, alerts, relay fields and directional TPDUs
         run: |
@@ -93,42 +101,42 @@ jobs:
         timeout-minutes: 10
       - name: Verify the published module against the tag
         id: release
-        if: github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0' && !github.event.deleted
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v0.2.0' && !github.event.deleted
         run: |
           python3 scripts/check_candidate.py --release
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   publish:
-    if: github.repository == 'skill215/mapkit' && github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0' && github.event.created && !github.event.deleted
+    if: github.repository == 'skill215/mapkit' && github.event_name == 'push' && github.ref == 'refs/tags/v0.2.0' && github.event.created && !github.event.deleted
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - name: Publish the verified v0.1.0 release
+      - name: Publish the verified v0.2.0 release
         env:
           GH_TOKEN: ${{ github.token }}
           VERIFIED_COMMIT: ${{ needs.test.outputs.release_commit }}
         run: |
           set -euo pipefail
           test -n "$VERIFIED_COMMIT"
-          for ref in main v0.1.0; do
+          for ref in main v0.2.0; do
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)" = "$VERIFIED_COMMIT"
           done
-          gh release create v0.1.0 --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "mapkit v0.1.0" --notes-file - <<'NOTES'
-          The first Apache-2.0 release of mapkit provides typed GSM MAP clients and responders for Go 1.27.5.
+          gh release create v0.2.0 --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "mapkit v0.2.0" --notes-file - <<'NOTES'
+          mapkit v0.2.0 adds single-ended Linux SIGTRAN links and call diagnostics to the six typed GSM MAP operations. It retains the v0.1.0 public declarations and requires Go 1.27.5.
 
           ```sh
-          go get github.com/skill215/mapkit@v0.1.0
+          go get github.com/skill215/mapkit@v0.2.0
           ```
 
-          - SendRoutingInfoForSM, MT-ForwardSM, MO-ForwardSM, AlertServiceCentre, ReportSM-DeliveryStatus and ReadyForSM.
-          - Synchronous and asynchronous calls, typed handlers and single-invoke TCAP dialogues.
-          - Offline MAP, SMS TPDU, SCCP and M3UA codecs, bounded memory links and optional Linux SIGTRAN loopback.
+          - Use `Call.Info()` to correlate an Invoke and distinguish local Begin submission from its final outcome.
+          - Inspect TCAP components offline and read bounded per-generation discard counters.
+          - Build with `-tags mapkit_sctp` on Linux to open dedicated static ASP or SGP links. Either side can dial and initiate MAP calls. Each association has one Peer and explicit inbound and outbound routes.
 
-          Linux loopback tests use two mapkit endpoints. Independent network interoperability and transparent gateway forwarding remain unverified.
+          The profile supports one Invoke per dialogue and one SCCP UDT per message. Linux tests use mapkit at both ends. Independent peer interoperability and mapsim migration remain unverified. Transparent transfer, shared associations and automatic replay are outside this release.
 
-          [Quick start](https://github.com/skill215/mapkit/tree/v0.1.0#quick-start) · [Changelog](https://github.com/skill215/mapkit/blob/v0.1.0/CHANGELOG.md) · [Validation](https://github.com/skill215/mapkit/blob/v0.1.0/docs/validation.md)
+          [Usage](https://github.com/skill215/mapkit/blob/v0.2.0/docs/usage.md) · [Changelog](https://github.com/skill215/mapkit/blob/v0.2.0/CHANGELOG.md) · [Validation](https://github.com/skill215/mapkit/blob/v0.2.0/docs/validation.md)
           NOTES

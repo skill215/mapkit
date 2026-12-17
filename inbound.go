@@ -114,8 +114,12 @@ func (in *inbound) Err() error {
 
 func (n *Node) admitLocked(p *Peer, tid codec.TransactionID, id int8, request any) {
 	key := requestKey{p, tid}
-	if n.active[key] != nil || len(n.active) >= n.cfg.MaxInbound {
-		n.dropped++
+	if n.active[key] != nil {
+		n.dropLocked(&p.discards.DuplicateBegin)
+		return
+	}
+	if len(n.active) >= n.cfg.MaxInbound {
+		n.dropLocked(&p.discards.InboundCapacity)
 		return
 	}
 	life, end := context.WithCancel(context.Background())
@@ -148,7 +152,7 @@ func (n *Node) admitLocked(p *Peer, tid codec.TransactionID, id int8, request an
 		handle = &MOForwardSMInbound{in, r}
 	default:
 		end()
-		n.dropped++
+		n.dropLocked(&p.discards.Other)
 		return
 	}
 	n.active[key] = in

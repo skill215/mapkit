@@ -32,6 +32,7 @@ type procedureCase struct {
 
 type pendingProcedure struct {
 	id               codec.TransactionID
+	info             func() CallInfo
 	accepted         <-chan struct{}
 	receive          func(*testing.T, context.Context, *Peer) Inbound
 	complete         func(*testing.T, context.Context, any, error)
@@ -87,8 +88,13 @@ func procedure[Q comparable, R any](name string, start func(*Peer, context.Conte
 		if err != nil {
 			t.Fatalf("%s start: %v", name, err)
 		}
+		snapshot := call.Info()
+		if snapshot.LocalID != from.node.cfg.ID || snapshot.PeerID != from.ID() ||
+			snapshot.Generation != from.TransportStats().Generation || !snapshot.BeginEnqueued {
+			t.Fatalf("%s wrong outbound binding: %+v", name, snapshot)
+		}
 		return pendingProcedure{
-			id: call.id, accepted: call.Accepted(),
+			id: snapshot.TransactionID, info: call.Info, accepted: call.Accepted(),
 			receive: func(t *testing.T, ctx context.Context, to *Peer) Inbound {
 				t.Helper()
 				raw, err := to.node.Receive(ctx)
@@ -100,7 +106,8 @@ func procedure[Q comparable, R any](name string, start func(*Peer, context.Conte
 				}
 				info := raw.Info()
 				if info.LocalID != to.node.cfg.ID || info.PeerID != from.node.cfg.ID ||
-					info.Generation != to.port.Remote().Generation || info.TransactionID != call.id || info.InvokeID != 1 {
+					info.Generation != to.port.Remote().Generation || info.TransactionID != snapshot.TransactionID ||
+					info.InvokeID != 1 || snapshot.InvokeID != info.InvokeID || snapshot.Procedure != raw.state().profile {
 					t.Fatalf("%s wrong dialogue binding: %+v", name, info)
 				}
 				return raw
@@ -112,6 +119,9 @@ func procedure[Q comparable, R any](name string, start func(*Peer, context.Conte
 				t.Helper()
 				if err := checkProcedureOutcome(ctx, call, want, wantErr); err != nil {
 					t.Fatalf("%s: %v", name, err)
+				}
+				if call.Info() != snapshot {
+					t.Fatalf("%s snapshot changed after completion", name)
 				}
 			},
 		}
@@ -476,6 +486,11 @@ func TestProcedureDispatch(t *testing.T) {
 				cancel()
 				if err := <-exit; err != context.Canceled || count.Load() != 2 {
 					t.Fatal(err, count.Load())
+				}
+				for _, peer := range []*Peer{p, q} {
+					if d := peer.DiscardStats(); d != (DiscardStats{Generation: peer.TransportStats().Generation}) {
+						t.Fatal("missing handler counted as discarded ingress", d)
+					}
 				}
 				requireProcedureDrain(t, p.node, q.node)
 			})

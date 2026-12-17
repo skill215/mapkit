@@ -2,7 +2,7 @@
 SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
-SPDX-AI-Scope: Go integration examples, MAP request lifecycle, standalone codecs and Linux loopback instructions.
+SPDX-AI-Scope: Go integration examples, MAP requests, standalone codecs and Linux SIGTRAN links.
 SPDX-AI-Date: 2026-12-17
 -->
 
@@ -16,7 +16,7 @@ use [Serve and typed callbacks](#api-and-lifecycle).
 
 - **Calls** · [Asynchronous methods](#send-and-receive-map-requests) · [Errors and cancellation](#errors-and-cancellation) · [Limits and ownership](#limits-and-ownership)
 - **Data** · [Fields and routes](#fields-and-routes) · [Standalone codec](#standalone-codec) · [SMS payloads](#prepare-an-sms-payload)
-- **SIGTRAN** · [Offline encapsulation](#wrap-a-tcap-message-offline) · [Linux loopback](#try-sri-sm-over-linux-loopback)
+- **SIGTRAN** · [Offline encapsulation](#wrap-a-tcap-message-offline) · [Linux loopback](#try-sri-sm-over-linux-loopback) · [Single-ended link](#open-one-side-of-a-sigtran-association)
 
 ## Imports
 
@@ -128,6 +128,14 @@ methods and handlers. Use `Submit…` for a single result channel or
 | Delivery report | `SubmitReportSMDeliveryStatus` | `StartReportSMDeliveryStatus` |
 | Readiness | `SubmitReadyForSM` | `StartReadyForSM` |
 
+**Development tree only.** All six Start methods expose
+[`call.Info()`](call-identity.md). Check the Start error first.
+If a Call was returned, consume Done exactly once even when
+`call.Info().BeginEnqueued` is false. A true value records local queue
+admission. A later disconnect can still produce `ErrTransport`.
+See the [concurrent memory example](../example_test.go) for matching
+the original operation to an inbound request.
+
 The commands below run from the repository root.
 
 Run `go run ./examples/forward` for a complete bidirectional exchange.
@@ -226,6 +234,14 @@ partial Continue/End submissions. Counters belong to a single generation
 and restart on reconnect. A partial submission can already have delivered
 the reply. Never infer that a retry is safe from `ErrTransport` alone.
 
+**Development tree only.** Use [discard diagnostics](diagnostics.md)
+to check why traffic was dropped. Inspect `peer.IngressStats()` for
+unverified route and framing failures. Read `peer.DiscardStats()` on the
+receiving side for verified traffic, including inbound capacity refusals.
+Compare counters only for the same generation. Keep using `call.Done()`
+for the outcome of each request. Use `codec.InspectComponents(data)` for
+an offline frame or `env.Inspect()` for an already parsed Envelope.
+
 Treat `ErrExhausted` as a node lifecycle event. New outbound dialogues
 and first responder Continues share one 32-bit ID space. Stop new work,
 drain outstanding decisions, close the node and attach a new node on
@@ -320,6 +336,80 @@ terminal Continue followed by an empty End. Each procedure runs from
 both sides with a typed success and a representative MAP error. See the
 [transport contract](sigtran-testing.md#k43--linux-loopback) for
 route limits, link ownership and cleanup.
+
+## Open one side of a SIGTRAN association
+
+Use the v0.2.0 development tree on Linux with `-tags mapkit_sctp`.
+The [examples](../sigtran_example_linux_test.go) show an ASP dialing
+an SGP and an SGP dialing a listening ASP. Choose the socket direction
+separately from the M3UA role. Either process can issue a MAP call after
+its Peer becomes ready.
+
+| SCTP connection | G (ASP) | H (SGP) | MAP caller |
+| --- | --- | --- | --- |
+| G dials H | `SIGTRANDial` | `SIGTRANListen` | G or H |
+| H dials G | `SIGTRANListen` | `SIGTRANDial` | G or H |
+
+When switching which side dials, change `Mode` and the socket addresses.
+Keep `Role`, the configured inbound and outbound routes, and MT or MO
+TPDU direction unchanged. On listen, a zero remote port permits any
+source port on the specified IP. On dial, set the remote port to the
+listener's actual port. The [two-process test](../sigtran_process_linux_test.go)
+uses an ephemeral listener and asymmetric routes. Run the short SRI-SM
+test or the full [orientation matrix](validation.md#k62-both-sctp-orientations)
+only on an isolated Linux kernel with native SCTP already registered.
+Check the verbose output for a pass without skips.
+
+```sh
+MAPKIT_SCTP_LOOPBACK=1 go test -tags mapkit_sctp -race -v -count=1 \
+  -run='^TestSIGTRANLoopbackEndpointProcesses$' -timeout=90s .
+MAPKIT_SCTP_LOOPBACK=1 go test -tags mapkit_sctp -race -v -count=1 \
+  -run='^TestSIGTRANLoopbackOrientations$' -timeout=240s .
+```
+
+For a simulator such as mapsim, keep the Node and its links in the
+service lifecycle. The following sequence allows independent setup of
+several destinations.
+
+1. Assign a unique local `PeerID` to each dedicated link. Configure
+   both wire directions, including SCCP parties, and use the same AS
+   scope in each. Supply the adjacent socket identity separately. The
+   SGP advertises its inbound DPC. The ASP starts activation and requires
+   a matching DAVA for its outbound DPC.
+2. Call `OpenSIGTRAN(serviceCtx, node, cfg)` for each link before
+   waiting. A successful open reserves the alias. For a listener,
+   `LocalAddr()` exposes the bound port before acceptance. Use a shorter
+   context for `WaitReady` if the application needs a separate wait
+   budget. Canceling the service context retires the whole link.
+3. Use `link.Peer()` after readiness. Route a request through that Peer
+   and retain `call.Info()` for local correlation. Read `call.Done()`
+   even when `BeginEnqueued` is false. On the responder, use
+   `Node.Receive` or `Handlers.OnSRISM`. Respond on the original
+   handle. A separate onward query starts its own dialogue.
+4. Within one process, use the local alias and generation to scope
+   observations. Independent processes allocate generations separately.
+   Their shared wire evidence is the original OTID, Invoke ID, direction
+   and operation. An application that needs cross-process tracing owns
+   that correlation and its retention policy.
+5. Inspect `Status().BlockedBy` and `Err()` on failure. Keep connection
+   setup errors separate from typed MAP errors. Use `Withdraw(ctx)` on a
+   ready SGP to attempt DUNA and retire, or `Close()` to interrupt
+   immediately. Wait for `Done()` before reusing the alias. Open a fresh
+   link explicitly and obtain a new Peer. Set `Capabilities` from the
+   new binding's agreed profile. A reconnect with baseline capabilities
+   rejects Release 19 serving-node lists. Never replay an uncertain send
+   based on a counter or readiness snapshot.
+
+The [five-role test](../sigtran_topology_linux_test.go) uses one Node
+per role. G sends SRI-SM to H. Before starting MT-ForwardSM, G checks
+the returned IMSI and serving number against a separate application
+grant for M, including expiry, authorization and the local GM generation.
+Keep the approved Peer with the reference. Invalidate the reference on
+retirement and repeat authorization on a new generation. A stale handle
+cannot select the replacement. Leave GH running if only GM fails.
+
+See the [link contract](sigtran-endpoint.md) for failure handling,
+address checks and [validation limits](validation.md#k63-routing-and-retirement).
 
 ## Prepare an SMS payload
 

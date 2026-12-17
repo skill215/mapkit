@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Controlled failure frames, stale identities, unsupported components, duplicates and write failure.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-17
 
 package mapkit
 
@@ -90,6 +90,9 @@ func TestRejectBindingAndClosure(t *testing.T) {
 				time.Sleep(900 * time.Millisecond)
 				sendFrame(t, q, r)
 				checkOutcome(t, done, SRISMOutcome{Err: *r.Reject})
+				if got := p.DiscardStats(); got != (DiscardStats{Generation: p.TransportStats().Generation, Other: 1}) {
+					t.Fatal("only the invalid problem class is a discard", got)
+				}
 				cancel()
 				sendFrame(t, q, r)
 				if got := p.node.Stats(); got != (Stats{Dialogues: 1, Dropped: 1, Unmatched: 2}) {
@@ -213,8 +216,15 @@ func TestUnsupportedComponentsDoNotCommit(t *testing.T) {
 		if got := p.node.Stats(); got != (Stats{Pending: 1, Dialogues: 1, Dropped: 5}) {
 			t.Fatal(got)
 		}
+		want := DiscardStats{Generation: p.TransportStats().Generation, MultipleComponents: 1, PartialResult: 1, Other: 3}
+		if p.DiscardStats() != want {
+			t.Fatal(p.DiscardStats())
+		}
 		sendAbort(t, q, r.DTID, UserAbort{})
 		checkOutcome(t, done, SRISMOutcome{Err: UserAbort{}})
+		if p.DiscardStats() != want {
+			t.Fatal("Abort changed discard counters")
+		}
 	})
 }
 
