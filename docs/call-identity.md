@@ -8,11 +8,11 @@ SPDX-AI-Date: 2026-12-17
 
 # Call identity and local submission
 
-**K7.2 · Unreleased** · [Plan](roadmap/v0.2.0.md) · [Acceptance](roadmap/v0.2.0-acceptance.md#call-identity) · [Runnable example](../example_test.go)
+**v0.2.0 · K7.2** · [Plan](roadmap/v0.2.0.md) · [Acceptance](roadmap/v0.2.0-acceptance.md#call-identity) · [Runnable example](../examples/correlation/main.go)
 
-The [development API](api-v0.2.0.md) adds Info to the Call returned
+The [v0.2.0 API](api-v0.2.0.md) adds Info to the Call returned
 by all six Start methods. Applications using v0.1.0 can continue to
-use Done, Accepted and Abort. Info requires the newer source tree.
+use Done, Accepted and Abort.
 
 ## Public contract
 
@@ -99,7 +99,7 @@ original Node budget. Track `Pending` and `Dialogues` separately.
 
 ## Concurrent memory registration
 
-Run `go run ./examples/correlation` from the development checkout.
+Run `go run ./examples/correlation` from the repository root.
 The [example](../examples/correlation/main.go) starts a receiver before
 submitting three identical queries. A bounded inbox lets Receive finish
 early while a single goroutine owns the index. That owner cancels one

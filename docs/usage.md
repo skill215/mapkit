@@ -36,13 +36,14 @@ can act as both endpoints. [The package example](../example_test.go) runs
 the same exchange under `go test`. A long-running service can instead
 run [a handler](../examples/srism/main.go) on a separate goroutine.
 
-Save the program as `main.go` in an empty directory
-and run these commands in the same directory.
+For the v0.2.0 tag, save the program as `main.go` in an empty directory
+and run these commands there. To test a checkout before tagging,
+run `go test -run '^ExamplePeer_SubmitSRISM$' .` in the repository root.
 
 ```sh
 export GOWORK=off GOTOOLCHAIN=local
 go mod init example.org/mapkit-demo
-go get github.com/skill215/mapkit@v0.1.0
+go get github.com/skill215/mapkit@v0.2.0
 go mod tidy
 go run -mod=readonly .
 ```
@@ -128,7 +129,7 @@ methods and handlers. Use `Submit…` for a single result channel or
 | Delivery report | `SubmitReportSMDeliveryStatus` | `StartReportSMDeliveryStatus` |
 | Readiness | `SubmitReadyForSM` | `StartReadyForSM` |
 
-**Development tree only.** All six Start methods expose
+All six Start methods expose
 [`call.Info()`](call-identity.md). Check the Start error first.
 If a Call was returned, consume Done exactly once even when
 `call.Info().BeginEnqueued` is false. A true value records local queue
@@ -234,7 +235,7 @@ partial Continue/End submissions. Counters belong to a single generation
 and restart on reconnect. A partial submission can already have delivered
 the reply. Never infer that a retry is safe from `ErrTransport` alone.
 
-**Development tree only.** Use [discard diagnostics](diagnostics.md)
+Use [discard diagnostics](diagnostics.md)
 to check why traffic was dropped. Inspect `peer.IngressStats()` for
 unverified route and framing failures. Read `peer.DiscardStats()` on the
 receiving side for verified traffic, including inbound capacity refusals.
@@ -339,7 +340,10 @@ route limits, link ownership and cleanup.
 
 ## Open one side of a SIGTRAN association
 
-Use the v0.2.0 development tree on Linux with `-tags mapkit_sctp`.
+Build on Linux with `-tags mapkit_sctp`. Each association serves one
+logical Peer. The library never reconnects or replays a request
+automatically. Check the [single UDT limit](forward-sm.md#will-the-message-fit)
+for each route before sending.
 The [examples](../sigtran_example_linux_test.go) show an ASP dialing
 an SGP and an SGP dialing a listening ASP. Choose the socket direction
 separately from the M3UA role. Either process can issue a MAP call after
@@ -373,7 +377,8 @@ several destinations.
 
 1. Assign a unique local `PeerID` to each dedicated link. Configure
    both wire directions, including SCCP parties, and use the same AS
-   scope in each. Supply the adjacent socket identity separately. The
+   scope in each, including one explicit routing context. Supply the
+   adjacent socket identity separately. The
    SGP advertises its inbound DPC. The ASP starts activation and requires
    a matching DAVA for its outbound DPC.
 2. Call `OpenSIGTRAN(serviceCtx, node, cfg)` for each link before

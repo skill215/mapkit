@@ -8,9 +8,9 @@ SPDX-AI-Date: 2026-12-17
 
 # v0.2.0 release readiness
 
-**Local qualification · Unreleased** · [K9 evidence](validation.md#k9-local-qualification) · [API](api-v0.2.0.md) · [Upgrade notes](../CHANGELOG.md#v020-candidate)
+[Source candidate](validation.md#v020-source-candidate) · [Release preparation](validation.md#release-preparation) · [API](api-v0.2.0.md) · [Upgrade notes](../CHANGELOG.md#v020)
 
-The candidate adds [single-ended SIGTRAN](sigtran-endpoint.md),
+v0.2.0 adds [single-ended SIGTRAN](sigtran-endpoint.md),
 [call identity](call-identity.md) and [discard diagnostics](diagnostics.md).
 Keep the released v0.1.0 tag and its API inventory unchanged. The commands
 on this page target v0.2.0. Hosted CI, public resolution by commit and
@@ -33,21 +33,29 @@ source revision.
 
 ## Release gates
 
-Record the full commit, workflow run URL, resolved Go version and
-inventory digest together. Recheck after any change to the candidate.
+The [frozen candidate](validation.md#v020-source-candidate) passed the
+source, hosted CI and public revision checks. Its 243-file digest applies
+only to that tree. The release preparation branch includes an additional
+[MT boundary test](../sigtran/forward_sm_test.go). Record the full commit,
+workflow URL, resolved Go version and inventory digest for each revision.
 
 | Gate | Scope | Acceptance evidence |
 | --- | --- | --- |
 | Source | Clean checkout of the candidate | Review every path, confirm the [API baseline](api-v0.1.0.md), run [validation](validation.md#reproduce-the-checks) and compare downloaded bytes with the selected tree. |
 | Hosted CI | GitHub Actions on the exact SHA | Require a passing [Offline acceptance](../.github/workflows/ci.yml) run. The workflow opens no SCTP sockets. |
 | Public module | New consumer fetching the exact SHA | Run the [public revision check](#public-revision-check) with no replacement. Confirm file contents, module checksums, API tests and all examples. |
-| Release | Separate authorization to publish | Recheck the chosen release commit after integration. Verify the exact version, documentation and install path after tagging. |
+| Integration | Commit selected on main | Repeat the source, hosted CI and public module checks on that SHA. Compare its tree with the reviewed branch. Refresh the [dependency review](#dependency-inventory) and requalify changed inputs. |
+| Tag and publication | Separate authorization to publish | A new upstream `v0.2.0` tag starts [verification and publication](#tagged-module-and-github-release). Check installation in a clean module, documentation and release notes. |
+
+For pull requests, record the tested merge SHA separately from the branch
+head. The earlier push run covers the branch commit only. Keep the
+[consumer review](validation.md#v020-source-candidate) separate from the
+[application checks](roadmap/v0.2.0-acceptance.md#consumer-compatibility).
 
 ### Candidate inventory and API
 
-The [K9 run](validation.md#k9-local-qualification) records the tested
-inputs and remaining gates. The API checker requires all 563 historical
-declarations in their original builds. The candidate has 603. The
+The API checker requires all 563 historical declarations in their
+original builds. The [v0.2.0 inventory](api-v0.2.0.md) has 603. The
 consumer check also compares the entire historical API file with the
 original Git blob.
 
@@ -169,6 +177,13 @@ with `--verify-tag` to publish the notes. A branch push, pull request
 or manual run cannot create the release. Investigate any failure before
 retrying the failed job. Preserve the published tag and its contents.
 
+After tag verification, run the [quick start](../README.md#quick-start)
+in a fresh module with `GOWORK=off`. Confirm that
+`go list -m -json github.com/skill215/mapkit` selects `v0.2.0` with no
+replacement. Check `go mod verify`, the example output and links from
+the GitHub Release. The earlier pseudo-version cannot prove that this
+installation path works.
+
 ### K5.1 review outcome
 
 The [hardening checks](validation.md#k51--pre-release-hardening) cover
@@ -259,7 +274,7 @@ go-sctp and go-ctxsync. All ten license files and the three notices
 listed above were present. Additional checksum entries support the Go
 module graph and upstream tests.
 
-A local `govulncheck -tags mapkit_sctp ./...` run built from
+The local release preparation scan with `govulncheck -tags mapkit_sctp ./...` built from
 `golang.org/x/vuln` v1.11.0 reported no findings with the database
 timestamp 2026-12-16 21:59:06 UTC. Repeat at the release revision with
 the current database. This scan covers known advisories only.

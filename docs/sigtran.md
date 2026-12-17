@@ -77,7 +77,8 @@ class or cause, three pointers, three length octets and both address
 bodies. `MaxPayload` measures that overhead using the same encoder.
 The 4096-octet TCAP ceiling cannot guarantee that a message fits one UDT.
 Overflows return `ErrTooLarge` without truncation or automatic conversion
-to XUDT, LUDT or multiple messages.
+to XUDT, LUDT or multiple messages. See the [MT-ForwardSM example](forward-sm.md#will-the-message-fit)
+for a single SMS segment that fits only some routes.
 
 The upstream decoder tolerates some layouts and normalizes spare bits.
 This profile compares the canonical re-encoding to the supplied SCCP

@@ -134,9 +134,16 @@ jobs:
 
           - Use `Call.Info()` to correlate an Invoke and distinguish local Begin submission from its final outcome.
           - Inspect TCAP components offline and read bounded per-generation discard counters.
-          - Build with `-tags mapkit_sctp` on Linux to open dedicated static ASP or SGP links. Either side can dial and initiate MAP calls. Each association has one Peer and explicit inbound and outbound routes.
+          - Build with `-tags mapkit_sctp` on Linux to open dedicated static ASP or SGP links. Either side can dial and initiate MAP calls.
 
-          The profile supports one Invoke per dialogue and one SCCP UDT per message. Linux tests use mapkit at both ends. Independent peer interoperability and mapsim migration remain unverified. Transparent transfer, shared associations and automatic replay are outside this release.
+          **Linux SIGTRAN limits**
+
+          - Bind one logical Peer per association. Configure inbound and outbound routes separately with the same AS scope and one explicit routing context.
+          - The ASP requires explicit DAVA for its outbound destination point code.
+          - Use one Invoke per dialogue. Each TCAP message must [fit one SCCP UDT](https://github.com/skill215/mapkit/blob/v0.2.0/docs/forward-sm.md#will-the-message-fit).
+          - Reopen failed links explicitly. There is no automatic reconnect or MAP request replay.
+
+          Linux tests use mapkit at both ends. Independent peer interoperability and mapsim migration remain unverified. Shared associations and transparent gateway transfer are outside this release.
 
           [Usage](https://github.com/skill215/mapkit/blob/v0.2.0/docs/usage.md) · [Changelog](https://github.com/skill215/mapkit/blob/v0.2.0/CHANGELOG.md) · [Validation](https://github.com/skill215/mapkit/blob/v0.2.0/docs/validation.md)
           NOTES

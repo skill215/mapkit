@@ -32,6 +32,7 @@ REQUIRED = {
     "docs/release-readiness.md", "docs/validation.md", "docs/benchmarks.md",
     "docs/roadmap/v0.2.0.md", "docs/roadmap/v0.2.0-acceptance.md", "examples/correlation/main_test.go",
     "call_info_test.go", "call_info_internal_test.go", "docs/call-identity.md",
+    "sigtran/forward_sm_test.go", "docs/forward-sm.md", "docs/usage.md",
     "codec/inspection.go", "codec/inspection_test.go", "diagnostics.go", "diagnostics_test.go",
     "diagnostics_internal_test.go", "docs/diagnostics.md",
     "sigtran_link_linux.go", "sigtran_lifecycle_linux.go", "sigtran_endpoint_linux.go",

@@ -3,7 +3,7 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: MT and MO relay v3 wire contracts, public API, upstream review and application boundary.
-SPDX-AI-Date: 2026-12-16
+SPDX-AI-Date: 2026-12-17
 -->
 
 # MT-ForwardSM and MO-ForwardSM
@@ -42,6 +42,35 @@ addressing, references and whether to try another delivery. The adapter
 preserves the MAP MoreMessagesToSend indicator separately from TP-MMS.
 It does not send subsequent Invokes on an established dialogue. Neither
 NULL address is accepted for this first-transfer profile.
+
+## Will the message fit?
+
+For SIGTRAN, compare the length of the **complete encoded TCAP message**
+with `sigtran.MaxPayload(called, calling)` for the outbound route. Each
+SMS segment needs its own check. A single TPDU can exceed the available
+space once MAP, TCAP and the SCCP addresses are included.
+
+The [offline regression](../sigtran/forward_sm_test.go) encodes 160 GSM
+7-bit `A` characters from `Lab` in one 156-octet SMS-DELIVER. A 15-digit
+IMSI, eight-digit service centre, four-octet OTID and Invoke ID 1 produce
+a 232-octet MT-ForwardSM Begin. Both parties route on a 15-digit global
+title and include an SSN.
+
+| SCCP addresses with a point code | UDT payload limit in octets | 232-octet Begin |
+| --- | ---: | --- |
+| Neither | 234 | Fits |
+| Called or calling only | 232 | Exact fit |
+| Both | 230 | Rejected |
+
+Changing only the service centre to ten digits grows the Begin to 233
+octets. The middle case now fails. Recompute the budget for the actual
+addresses and encode all optional fields before comparing sizes.
+
+Offline, `UDT.Marshal` returns `sigtran.ErrTooLarge` and no bytes. On a
+live link, an oversized Begin that reached local submission returns a
+Call with `BeginEnqueued == false` and increments `TransportStats().Oversized`.
+Read [Done](call-identity.md#submission-and-completion) once for the outcome,
+normally `ErrTransport`. There is no SCCP segmentation or automatic retry.
 
 ## Request rules
 

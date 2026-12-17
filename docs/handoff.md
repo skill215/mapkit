@@ -13,9 +13,13 @@ The [v0.2.0 plan](roadmap/v0.2.0.md) closes the consumer review at K6.0.
 [K6.1 single-ended SIGTRAN](sigtran-endpoint.md),
 [K6.2 both SCTP orientations](validation.md#k62-both-sctp-orientations)
 and [K6.3 routing and retirement](validation.md#k63-routing-and-retirement)
-are complete locally. [K9](validation.md#k9-local-qualification) covers
-the uncommitted tree. Next, select a clean source candidate and repeat
-the [release checks](release-readiness.md#release-gates) against its SHA.
+passed their library checks. The [frozen source candidate](validation.md#v020-source-candidate)
+passed hosted CI, public Go resolution and an independent Go consumer
+review. Release preparation adds an [offline MT boundary regression](../sigtran/forward_sm_test.go)
+and updates the installation instructions. Recheck the selected commit
+after integration using the [release gates](release-readiness.md#release-gates).
+Verify the exact tag separately. Pushing a new v0.2.0 tag starts the
+publication workflow.
 Keep the pinned v0.1.0 commit available for the consumer tests. The
 workflow and tagged verification now target v0.2.0. Preserve the v0.1.0
 tag. Obtain explicit authorization before pushing a branch or publishing.
@@ -124,9 +128,9 @@ The following brief can be used to start a new development session.
 > before testing a clean commit. Only an explicit --worktree preview
 > includes local files.
 >
-> Use docs/api-v0.1.0.md for the released surface. Review additive
-> declarations against the v0.2.0 plan and keep a separate inventory
-> for the new version. Verify a clean checkout and check hosted CI
+> Preserve docs/api-v0.1.0.md for compatibility and regenerate
+> docs/api-v0.2.0.md with internal/apicheck when the public surface
+> changes. Verify a clean checkout and check hosted CI
 > by SHA. Use scripts/check_candidate.py --public only for a public
 > revision. Collect the resolved module version and digest alongside
 > the CI run. A candidate branch does not authorize a merge or tag.

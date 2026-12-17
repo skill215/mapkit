@@ -11,9 +11,9 @@ SPDX-AI-Date: 2026-12-17
 See [K7.2 call identity](#k72-call-identity), [K7.1 discard diagnostics](#k71-discard-diagnostics),
 [K6.1 single-ended SIGTRAN](#k61-single-ended-sigtran),
 [K6.2 both SCTP orientations](#k62-both-sctp-orientations),
-[K6.3 routing and retirement](#k63-routing-and-retirement)
-and [K9 local qualification](#k9-local-qualification)
-for the development tree. The [v0.2.0 acceptance matrix](roadmap/v0.2.0-acceptance.md)
+[K6.3 routing and retirement](#k63-routing-and-retirement),
+[K9 local qualification](#k9-local-qualification)
+and the [v0.2.0 source candidate](#v020-source-candidate). The [v0.2.0 acceptance matrix](roadmap/v0.2.0-acceptance.md)
 tracks pending gates. The procedure evidence below records v0.1.0 coverage.
 
 ## Evidence matrix
@@ -1047,7 +1047,7 @@ guest tests skipped or reported a race.
 
 The [local file proxy](release-readiness.md#local-candidate-check)
 supplies a single synthetic module version to a separate consumer.
-The 31 original v0.1.0 external test files and 39 current ones run
+The 31 original v0.1.0 external test files and 39 preview files ran
 alongside their own examples and fixtures. The consumer checks the
 download byte for byte, runs both build profiles under race detection
 and builds the two tagged loopback examples without opening sockets.
@@ -1057,11 +1057,55 @@ the historical contract and version checks. Local workflow checks
 parsed the YAML and shell steps and used a stub CLI to reject mismatched
 main, tag or missing commit evidence. No release was created.
 
-The [remaining gates](release-readiness.md#release-gates) require a
-clean commit, hosted CI and a public Go download by SHA. Tagging and
-publishing need separate authorization. The library scenarios do not
-verify mapsim C1–C7, M3/M4, an independent MAP stack or production
-traffic. See the [qualification criteria](roadmap/v0.2.0-acceptance.md#qualification).
+## v0.2.0 source candidate
+
+**2026-12-17 · Go 1.27.5 · Linux amd64**
+
+| Evidence | Observed result |
+| --- | --- |
+| Frozen source | [`49f2d381cb4c596d3bbd6f6a7fd60d23773d02d2`](https://github.com/skill215/mapkit/commit/49f2d381cb4c596d3bbd6f6a7fd60d23773d02d2) passed [hosted CI](https://github.com/skill215/mapkit/actions/runs/50004131543). Tag verification and publication were skipped. |
+| Go resolution by SHA | `github.com/skill215/mapkit@v0.1.1-0.20261217074729-49f2d381cb4c`. All 243 downloaded files matched the frozen tree. The inventory SHA-256 was `173a2bf5c112f3cdff92d0d595f253bd680be219c1ed9ddc8868525d10908d0d`. |
+| External Go clients | The local file proxy and the public module each passed 29 packages per build with race detection, including unchanged v0.1.0 clients. The default examples ran and both loopback examples compiled. |
+| Linux sockets | The isolated guest repeated the three groups [above](#isolated-linux-reruns) on the frozen source. Every selected case passed. All endpoints used mapkit. |
+
+The mapsim consumer review reported 12 default and 13 tagged top-level
+tests passing 20 shuffled race rounds each. The probe used a separate Go
+module with `GOWORK=off`, no replacement and no live sockets. It exercised
+all six procedures, concurrent registration, deadlines, capacity loss,
+reconnection and link isolation. It found no blocking library gap within
+the agreed scope. These tests ran outside this repository.
+
+### Release preparation
+
+The [offline MT test](../sigtran/forward_sm_test.go) adds seven cases to
+the public consumer suite. The release preparation tree has 244 files,
+including 40 current external test files. The protocol sources, module
+pins and all 603 public declarations match the frozen candidate. The
+218 inputs measured by the [K9 method](#k9-local-qualification) had SHA-256
+`eaeb30976133506410f9fb41cc3e40015e61976011ebe5fcf623bbb95a6d415c`.
+
+On 2026-12-17 the local preparation run passed both race builds across
+18 packages, 50 shuffled default race rounds, 100 rounds of payload
+boundary checks in each build, 100 socket-free endpoint rounds and
+100 dispatch and shutdown rounds. It also passed three mixed-load runs,
+85 benchmark workloads under race detection and nine fuzz targets at
+100,000 executions each. A fresh race binary repeated all three
+[isolated Linux groups](#isolated-linux-reruns) with the same counts
+and no skips.
+
+```sh
+go test -mod=readonly -race -shuffle=on -count=100 \
+  -run='^Test(MTForwardSMUDTBudget|SingleMessageLimit)$' ./sigtran
+MAPKIT_SCTP_LOOPBACK=0 go test -mod=readonly -tags mapkit_sctp -race \
+  -shuffle=on -count=100 -timeout=90s \
+  -run='^Test(MTForwardSMUDTBudget|SingleMessageLimit|SIGTRANEndpointUDTBudget|TransportOversizedIsolation)$' ./sigtran .
+```
+
+Each later commit and the exact tag require their own
+[release checks](release-readiness.md#release-gates). The consumer
+review leaves [C1–C7](roadmap/v0.2.0-acceptance.md#consumer-compatibility),
+M3/M4 workflows, independent MAP interoperability and production traffic
+unverified.
 
 ## Reproduce the checks
 

@@ -8,10 +8,10 @@ SPDX-AI-Date: 2026-12-17
 
 # Single-ended SIGTRAN links
 
-**Through K6.3 · Unreleased** · [Examples](../sigtran_example_linux_test.go) · [Setup guide](usage.md#open-one-side-of-a-sigtran-association) · [L1–L4](validation.md#k61-single-ended-sigtran) · [T1–T3](validation.md#k62-both-sctp-orientations) · [R1–R6](validation.md#k63-routing-and-retirement)
+**v0.2.0 · K6.1–K6.3** · [Examples](../sigtran_example_linux_test.go) · [Setup guide](usage.md#open-one-side-of-a-sigtran-association) · [L1–L4](validation.md#k61-single-ended-sigtran) · [T1–T3](validation.md#k62-both-sctp-orientations) · [R1–R6](validation.md#k63-routing-and-retirement)
 
-The [public API](../sigtran_link_linux.go) is available in the v0.2.0
-development tree. The v0.1.0 driver provides only the
+The [public API](../sigtran_link_linux.go) requires v0.2.0 or later
+on Linux with `-tags mapkit_sctp`. The v0.1.0 driver provides only the
 [local pair](sigtran-testing.md#k43--linux-loopback).
 K6.2 verifies both SCTP orientations with two instances of mapkit.
 K6.3 verifies route rejection, retirement and isolation across five

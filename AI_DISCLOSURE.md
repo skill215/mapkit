@@ -138,6 +138,12 @@ Codex (GPT-6, OpenAI) added K9 compatibility checks against the original
 v0.1.0 clients, the correlation example and its tests, v0.2.0 workflow
 guards, release notes, benchmark comparisons and qualification records.
 
+Codex (GPT-6, OpenAI) prepared the v0.2.0 installation and upgrade
+guides, public API inventory heading, release notes and validation record.
+The same disclosure covers the synthetic MT-ForwardSM test for the
+single-UDT limit. This work keeps the source candidate's protocol
+implementation and dependency selections unchanged.
+
 The default covers the hex fixtures. Go sources and tests carry
 file-level `SPDX-AI-*` declarations, following the conventions of
 [smppkit](https://github.com/skill215/smppkit/blob/main/AI_DISCLOSURE.md)

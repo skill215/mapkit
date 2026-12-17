@@ -8,7 +8,7 @@ SPDX-AI-Date: 2026-12-17
 
 # Discard diagnostics
 
-**K7.1 · Unreleased** · [Plan](roadmap/v0.2.0.md) · [Acceptance](roadmap/v0.2.0-acceptance.md#diagnostics) · [Tests](validation.md#k71-discard-diagnostics)
+**v0.2.0 · K7.1** · [Plan](roadmap/v0.2.0.md) · [Acceptance](roadmap/v0.2.0-acceptance.md#diagnostics) · [Tests](validation.md#k71-discard-diagnostics)
 
 A negative test needs to distinguish unsupported component forms. A running
 application needs bounded explanations for discarded traffic. Only

@@ -23,17 +23,22 @@ Build a **MAP client**, answer requests with **typed Go handlers**, or
 **decode frames offline**. mapkit manages TCAP dialogues, request deadlines
 and reply matching. Your application supplies subscriber data and routing rules.
 
+**New in v0.2.0** · [Track an outbound call](docs/call-identity.md) · [Diagnose discarded traffic](docs/diagnostics.md) · [Open one side of a SIGTRAN link](docs/usage.md#open-one-side-of-a-sigtran-association)
+
 **Contents** &nbsp; [Quick start](#quick-start) · [MAP operations](#map-operations) · [Examples](#examples) · [Codecs](#standalone-codec) · [Transports](#transports) · [Testing](#testing) · [Docs](#documentation)
 
 ## Quick start
 
-With [Go 1.27.5](.go-version), run these commands in an existing Go module.
+With [Go 1.27.5](.go-version), install the v0.2.0 tag in an existing Go module.
 The example connects an SMS-GMSC and an HLR in memory. No SCTP setup is required.
 
 ```sh
-go get github.com/skill215/mapkit@v0.1.0
+go get github.com/skill215/mapkit@v0.2.0
 go run github.com/skill215/mapkit/examples/srism
 ```
+
+To try a source checkout before tagging, run `go run ./examples/srism`
+from the repository root.
 
 The first query finds a synthetic subscriber. The second returns a MAP error.
 
@@ -104,7 +109,7 @@ and MSC number. It returns a correlation ID and its own number to the
 SMS-GMSC. The example models the initial handoff locally.
 
 - [routing](examples/routing/main.go) — Decide whether a returned number identifies an MSC.
-- [correlation](examples/correlation/main.go) — Match identical requests, reverse the responses and cancel one call using the v0.2.0 development API.
+- [correlation](examples/correlation/main.go) — Match identical requests with `Call.Info()`, reverse the responses and cancel one call.
 - [failures](examples/failures/main.go) — Handle TCAP Abort, dialogue refusal and component Reject.
 - [sms](examples/sms/main.go) — Encode a two-part SMS-DELIVER and a binary SMS-SUBMIT.
 - [sigtran](examples/sigtran/main.go) — Wrap a TCAP frame and inspect a returned SCCP message.
@@ -126,12 +131,15 @@ A successful reply can omit the operation code. See the [codec guide](docs/usage
 
 - **In memory** — `ConnectMemory` links two nodes with bounded queues. Both peers exchange encoded TCAP messages.
 - **Linux SIGTRAN loopback** — [Run the optional example](docs/usage.md#try-sri-sm-over-linux-loopback) on an isolated kernel with native SCTP. The `mapkit_sctp` build uses two local endpoints on `127.0.0.1`.
-- **Single-ended SIGTRAN · unreleased** — [Open one side of an association](docs/usage.md#open-one-side-of-a-sigtran-association) with `OpenSIGTRAN`. Either side can dial or initiate MAP calls. Linux tests cover [144 cases across six operations](docs/validation.md#k62-both-sctp-orientations) and [failure isolation across five links](docs/validation.md#k63-routing-and-retirement).
+- **Single-ended Linux SIGTRAN** — [Open one side of an association](docs/usage.md#open-one-side-of-a-sigtran-association) with `OpenSIGTRAN` and `-tags mapkit_sctp`. Either side can dial or initiate MAP calls. Linux tests cover [144 cases across six operations](docs/validation.md#k62-both-sctp-orientations) and [failure isolation across five links](docs/validation.md#k63-routing-and-retirement).
 
 > [!IMPORTANT]
-> v0.1.0 supports one Invoke per TCAP dialogue. The Linux driver is limited
-> to loopback. External SCTP endpoints and transparent gateway forwarding
-> are outside this release. Interoperability with an independent peer remains unverified.
+> Each dialogue carries one Invoke. The [Linux profile](docs/sigtran-endpoint.md#static-profile)
+> binds one Peer per association. Configure both routes with the same AS scope
+> and one explicit routing context. An ASP requires DAVA for its outbound DPC.
+> Each TCAP message must [fit one SCCP UDT](docs/forward-sm.md#will-the-message-fit).
+> Reconnect explicitly. The library never replays requests.
+> Loopback tests use mapkit at both ends. Independent interoperability remains unverified.
 
 ## Testing
 
@@ -149,11 +157,7 @@ vectors, memory exchanges, Linux loopback and independent peers.
 
 ## Documentation
 
-**In development** · [Call identity and local enqueue evidence](docs/call-identity.md),
-[discard diagnostics](docs/diagnostics.md) and [single-ended SIGTRAN](docs/sigtran-endpoint.md) are available in the working
-tree for v0.2.0. The quick start uses v0.1.0.
-
-- **Integration** · [Usage guide](docs/usage.md) · [Go reference](https://pkg.go.dev/github.com/skill215/mapkit) · [v0.1.0 API](docs/api-v0.1.0.md) · [Architecture](docs/architecture.md) · [TCAP failures](docs/tcap-failures.md)
+- **Integration** · [Usage guide](docs/usage.md) · [Go reference](https://pkg.go.dev/github.com/skill215/mapkit) · [v0.2.0 API](docs/api-v0.2.0.md) · [Upgrade from v0.1.0](CHANGELOG.md#v020) · [Architecture](docs/architecture.md) · [TCAP failures](docs/tcap-failures.md)
 - **Protocol** · [SRI-SM fields](docs/srism-fields.md) · [SMS TPDUs](docs/sms.md) · [SIGTRAN](docs/sigtran.md) · [TS 29.002 V19.1.0 and V17.3.0](docs/roadmap/v0.1.0.md#scope)
 - **Project** · [Changelog](CHANGELOG.md) · [v0.2.0 plan](docs/roadmap/v0.2.0.md) · [Release checks](docs/release-readiness.md) · [AI disclosure](AI_DISCLOSURE.md) · [Apache-2.0](LICENSE)
 

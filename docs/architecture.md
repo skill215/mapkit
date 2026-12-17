@@ -8,9 +8,9 @@ SPDX-AI-Date: 2026-12-17
 
 # Architecture and API contract
 
-The current tree extends v0.1.0 with [call identity](call-identity.md),
+v0.2.0 extends v0.1.0 with [call identity](call-identity.md),
 [discard diagnostics](diagnostics.md) and [single-ended SIGTRAN links](sigtran-endpoint.md).
-The [v0.2.0 plan](roadmap/v0.2.0.md) tracks the remaining validation.
+See the [validation record](validation.md#v020-source-candidate) for the scope of these checks.
 
 ## Ownership
 
@@ -295,7 +295,7 @@ as the SRI-SM methods below. The public `codec.Outcome` type underlies
 - `StartSRISM(ctx, req)` exposes the same outcome via `call.Done()`
   plus an acceptance signal and explicit Abort. See
   [caller abort](tcap-failures.md#explicit-caller-abort).
-- In the development tree `call.Info()` preserves the original endpoint
+- `call.Info()` preserves the original endpoint
   IDs, generation, OTID bytes, signed Invoke ID, procedure and the local
   Begin enqueue result. The transaction may finish before Start returns.
   [Publish a memory registration](call-identity.md#concurrent-memory-registration)
