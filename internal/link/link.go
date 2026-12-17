@@ -51,6 +51,9 @@ type Path struct {
 type Frame struct {
 	Path Path
 	Data []byte
+	// Malformed marks a rejected lower-layer message. It carries no
+	// trusted path or payload and does not terminate the transport.
+	Malformed bool
 }
 
 // Transport owns one full-duplex TCAP path for a fixed route and epoch.

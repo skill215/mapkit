@@ -101,6 +101,10 @@ func ConnectSIGTRANLoopback(ctx context.Context, asp, sgp *Node, cfg SIGTRANLoop
 	if err == nil {
 		err = p.ctx.Err()
 	}
+	var first uint64
+	if err == nil {
+		first, err = generations.reserve(2)
+	}
 	if err != nil {
 		unlock()
 		p.close()
@@ -110,8 +114,8 @@ func ConnectSIGTRANLoopback(ctx context.Context, asp, sgp *Node, cfg SIGTRANLoop
 	// Monitor only an admitted generation. Register it before either
 	// worker can initiate shutdown and wait for it.
 	p.monitor.Go(p.watch)
-	l.asp = asp.attachTransportLocked(p.asp.path, cfg.Depth, cfg.Capabilities, &p.asp, limit)
-	l.sgp = sgp.attachTransportLocked(p.sgp.path, cfg.Depth, cfg.Capabilities, &p.sgp, limit)
+	l.asp = asp.attachTransportLocked(p.asp.path, cfg.Depth, cfg.Capabilities, &p.asp, limit, first)
+	l.sgp = sgp.attachTransportLocked(p.sgp.path, cfg.Depth, cfg.Capabilities, &p.sgp, limit, first+1)
 	unlock()
 	return l, nil
 }
@@ -120,7 +124,7 @@ func checkLoopbackNodes(asp, sgp *Node) error {
 	if asp.stopped() || sgp.stopped() {
 		return ErrClosed
 	}
-	if asp.peers[sgp.cfg.ID] != nil || sgp.peers[asp.cfg.ID] != nil {
+	if asp.aliasInUseLocked(sgp.cfg.ID) || sgp.aliasInUseLocked(asp.cfg.ID) {
 		return ErrConfig
 	}
 	return nil
@@ -139,8 +143,7 @@ type sigtranPair struct {
 func openSIGTRANPair(ctx context.Context, route sigtran.Route, aspID, sgpID string) (*sigtranPair, error) {
 	p := &sigtranPair{}
 	p.ctx, p.cancel = context.WithCancel(ctx)
-	p.key.NetworkAppearance, p.key.NetworkAppearanceSet = route.Scope.NetworkAppearance.Get()
-	p.key.RoutingContext, p.key.RoutingContextSet = route.Scope.RoutingContext.Get()
+	p.key = sigtranKey(route.Scope)
 	p.close = sync.OnceFunc(func() {
 		p.cancel()
 		p.monitor.Wait()
@@ -163,27 +166,48 @@ func openSIGTRANPair(ctx context.Context, route sigtran.Route, aspID, sgpID stri
 	return p, nil
 }
 
-func (p *sigtranPair) establish(route sigtran.Route, aspID, sgpID string) error {
+func sigtranKey(scope sigtran.Scope) (key m3ua.ASKey) {
+	key.NetworkAppearance, key.NetworkAppearanceSet = scope.NetworkAppearance.Get()
+	key.RoutingContext, key.RoutingContextSet = scope.RoutingContext.Get()
+	return key
+}
+
+func newM3UAEndpoint(role SIGTRANRole, key m3ua.ASKey) (*m3ua.Endpoint, error) {
 	congestion := m3ua.CongestionConfig{Default: m3ua.CongestionProfile{
 		Method: m3ua.CongestionNationalWithoutPriorities, MaxLevel: 3,
 	}}
-	var err error
-	p.sgp.endpoint, err = m3ua.NewEndpoint(m3ua.EndpointConfig{Role: m3ua.RoleSGP, Congestion: &congestion})
-	if err != nil {
-		return err
+	if role == SIGTRANSGP {
+		return m3ua.NewEndpoint(m3ua.EndpointConfig{Role: m3ua.RoleSGP, Congestion: &congestion})
 	}
 	inventory := &m3ua.ASPConfig{SignallingGateways: []m3ua.SignallingGatewayConfig{{
 		ID: "sg", SGPs: []m3ua.SignallingGatewayProcessConfig{{
-			ID: "sgp", ApplicationServers: []m3ua.RemoteASConfig{{ID: "map", ASKey: &p.key}},
+			ID: "sgp", ApplicationServers: []m3ua.RemoteASConfig{{ID: "map", ASKey: &key}},
 		}},
 	}}}
-	p.asp.endpoint, err = m3ua.NewEndpoint(m3ua.EndpointConfig{Role: m3ua.RoleASP, ASP: inventory, Congestion: &congestion})
+	return m3ua.NewEndpoint(m3ua.EndpointConfig{Role: m3ua.RoleASP, ASP: inventory, Congestion: &congestion})
+}
+
+func sigtranAssociation(role SIGTRANRole, key m3ua.ASKey) *m3ua.AssociationConfig {
+	cfg := m3ua.NewAssociationConfig().SetApplicationServers(m3ua.ASConfig{ASKey: key, TrafficMode: params.TrafficModeLoadshare})
+	if role == SIGTRANASP {
+		cfg.SetASPIdentifier(1)
+		cfg.PeerSGP = &m3ua.SGPIdentity{SignallingGateway: "sg", SignallingGatewayProcess: "sgp"}
+	}
+	return cfg
+}
+
+func (p *sigtranPair) establish(route sigtran.Route, aspID, sgpID string) error {
+	var err error
+	p.sgp.endpoint, err = newM3UAEndpoint(SIGTRANSGP, p.key)
 	if err != nil {
 		return err
 	}
-	server := m3ua.ASConfig{ASKey: p.key, TrafficMode: params.TrafficModeLoadshare}
+	p.asp.endpoint, err = newM3UAEndpoint(SIGTRANASP, p.key)
+	if err != nil {
+		return err
+	}
 	local := &sctp.Addr{IPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}
-	listen := m3ua.NewListenerConfig(m3ua.NewAssociationConfig().SetApplicationServers(server))
+	listen := m3ua.NewListenerConfig(sigtranAssociation(SIGTRANSGP, p.key))
 	listener, err := p.sgp.endpoint.Listen("m3ua4", local, listen)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
@@ -196,8 +220,7 @@ func (p *sigtranPair) establish(route sigtran.Route, aspID, sgpID string) error 
 		p.sgp.assoc, acceptErr = listener.Accept(p.ctx)
 		accepted <- acceptErr
 	}()
-	dial := m3ua.NewAssociationConfig().SetApplicationServers(server).SetASPIdentifier(1)
-	dial.PeerSGP = &m3ua.SGPIdentity{SignallingGateway: "sg", SignallingGatewayProcess: "sgp"}
+	dial := sigtranAssociation(SIGTRANASP, p.key)
 	p.asp.assoc, err = p.asp.endpoint.Dial(p.ctx, "m3ua4", local, listener.Addr().(*sctp.Addr), dial)
 	if err != nil {
 		_ = listener.Close()
@@ -222,19 +245,25 @@ func (p *sigtranPair) establish(route sigtran.Route, aspID, sgpID string) error 
 }
 
 type sigtranDriver struct {
-	pair     *sigtranPair
-	endpoint *m3ua.Endpoint
-	assoc    *m3ua.Association
-	path     link.Path
-	out, in  sigtran.Route
+	ctx       context.Context
+	key       m3ua.ASKey
+	usable    func() bool
+	close     func()
+	notices   *atomic.Uint64
+	inStreams uint16
+	endpoint  *m3ua.Endpoint
+	assoc     *m3ua.Association
+	path      link.Path
+	out, in   sigtran.Route
 }
 
 func (d *sigtranDriver) bind(pair *sigtranPair, remote string, out, in sigtran.Route) {
-	d.pair, d.out, d.in = pair, out, in
+	d.ctx, d.key, d.out, d.in = pair.ctx, pair.key, out, in
+	d.usable, d.close, d.notices = pair.usable, pair.close, &pair.notices
 	d.path = link.Path{Remote: remote, Route: "map", Association: uint64(d.assoc.ID()), Epoch: d.assoc.Epoch()}
 }
 
-func (d *sigtranDriver) Close() error { d.pair.close(); return nil }
+func (d *sigtranDriver) Close() error { d.close(); return nil }
 
 func (p *sigtranPair) watch() {
 	defer p.cancel()

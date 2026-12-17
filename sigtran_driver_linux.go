@@ -47,35 +47,53 @@ func (p *sigtranPair) usable() bool {
 // Require an explicit, current DAVA for the exact point code. An empty
 // upstream destination store would otherwise imply available by default.
 func (p *sigtranPair) available(s m3ua.SSNMSnapshot) bool {
-	id := m3ua.AssociationID(p.asp.path.Association)
+	return destinationAvailable(s, p.key, p.asp.path, uint32(p.asp.out.DPC))
+}
+
+func destinationAvailable(s m3ua.SSNMSnapshot, key m3ua.ASKey, path link.Path, pc uint32) bool {
+	id := m3ua.AssociationID(path.Association)
 	partition := m3ua.SSNMPartition{Kind: m3ua.SSNMCanonicalPartition, SignallingGateway: "sg", ApplicationServer: "map"}
+	seen, found := false, false
 	for _, k := range s.Partitions {
-		if k.Partition != partition || !k.TrafficAuthorized || len(k.Bindings) != 1 || k.Bindings[0] != (m3ua.SSNMBinding{Association: id}) {
+		if k.Partition != partition {
 			continue
 		}
+		if seen || !k.TrafficAuthorized || len(k.Bindings) != 1 || k.Bindings[0] != (m3ua.SSNMBinding{Association: id}) {
+			return false
+		}
+		seen = true
 		for _, d := range k.Destinations {
-			if d.Destination != (m3ua.PointCodeRange{PointCode: uint32(p.asp.out.DPC)}) {
+			if !d.AvailabilitySet || pc>>d.Destination.Mask != d.Destination.PointCode>>d.Destination.Mask {
 				continue
 			}
 			a := d.Availability
-			return d.AvailabilitySet && a.State == m3ua.DestinationAvailable && a.Kind == m3ua.SSNMDestinationAvailableReport &&
-				a.Source == m3ua.SSNMPeerReport && a.Association == id && a.Epoch == p.asp.path.Epoch && p.matchesScope(a.Scope)
+			if found || d.Destination.Mask != 0 || len(d.AvailabilitySources) > 1 ||
+				(a.AS != (m3ua.ASKey{}) && a.AS != key) ||
+				a.State != m3ua.DestinationAvailable || a.Kind != m3ua.SSNMDestinationAvailableReport ||
+				a.Source != m3ua.SSNMPeerReport || a.Association != id || a.Epoch != path.Epoch || !matchesScope(key, a.Scope) {
+				return false
+			}
+			found = true
 		}
 	}
-	return false
+	return found
 }
 
-func (p *sigtranPair) matchesScope(s m3ua.WireScope) bool {
-	return s.NetworkAppearanceSet == p.key.NetworkAppearanceSet && s.NetworkAppearance == p.key.NetworkAppearance &&
-		s.RoutingContextSet && len(s.RoutingContexts) == 1 && s.RoutingContexts[0] == p.key.RoutingContext
+func matchesScope(key m3ua.ASKey, s m3ua.WireScope) bool {
+	return s.NetworkAppearanceSet == key.NetworkAppearanceSet && s.NetworkAppearance == key.NetworkAppearance &&
+		s.RoutingContextSet && len(s.RoutingContexts) == 1 && s.RoutingContexts[0] == key.RoutingContext
 }
 
 func (p *sigtranPair) report(state m3ua.DestinationAvailability) error {
-	return p.sgp.endpoint.ReportDestinationAvailability(m3ua.DestinationAvailabilityRequest{
-		Scope: m3ua.WireScope{NetworkAppearance: p.key.NetworkAppearance, NetworkAppearanceSet: p.key.NetworkAppearanceSet,
-			RoutingContexts: []uint32{p.key.RoutingContext}, RoutingContextSet: true},
-		Destinations: []m3ua.PointCodeRange{{PointCode: uint32(p.asp.out.DPC)}}, Availability: state,
-	})
+	return p.sgp.endpoint.ReportDestinationAvailability(destinationReport(p.key, p.sgp.in.DPC, state))
+}
+
+func destinationReport(key m3ua.ASKey, pc uint16, state m3ua.DestinationAvailability) m3ua.DestinationAvailabilityRequest {
+	return m3ua.DestinationAvailabilityRequest{
+		Scope: m3ua.WireScope{NetworkAppearance: key.NetworkAppearance, NetworkAppearanceSet: key.NetworkAppearanceSet,
+			RoutingContexts: []uint32{key.RoutingContext}, RoutingContextSet: true},
+		Destinations: []m3ua.PointCodeRange{{PointCode: uint32(pc)}}, Availability: state,
+	}
 }
 
 func (p *sigtranPair) activate() error {
@@ -109,6 +127,12 @@ func (p *sigtranPair) activate() error {
 }
 
 func (d *sigtranDriver) Write(f link.Frame) error {
+	return d.writeFrame(f, d.assoc.WriteDataContext)
+}
+
+// Keep the complete DATA write contract at the adapter boundary. Only
+// the final upstream submission depends on the socket.
+func (d *sigtranDriver) writeFrame(f link.Frame, send func(context.Context, m3ua.DataRequest) (int, error)) error {
 	if f.Path != d.path {
 		return sigtran.ErrRoute
 	}
@@ -116,10 +140,10 @@ func (d *sigtranDriver) Write(f link.Frame) error {
 	if err != nil {
 		return err
 	}
-	if !d.pair.usable() {
+	if !d.usable() {
 		return ErrTransport
 	}
-	n, err := d.assoc.WriteDataContext(d.pair.ctx, d.request(b))
+	n, err := send(d.ctx, d.request(b))
 	if err != nil {
 		return err
 	}
@@ -130,7 +154,7 @@ func (d *sigtranDriver) Write(f link.Frame) error {
 }
 
 func (d *sigtranDriver) request(b []byte) m3ua.DataRequest {
-	return m3ua.DataRequest{AS: d.pair.key, ProtocolData: params.ProtocolDataPayload{
+	return m3ua.DataRequest{AS: d.key, ProtocolData: params.ProtocolDataPayload{
 		OriginatingPointCode: uint32(d.out.OPC), DestinationPointCode: uint32(d.out.DPC),
 		NetworkIndicator: pointcode.NetworkIndicator(d.out.NI), ServiceIndicator: params.ServiceIndSCCP, Data: b,
 	}}
@@ -138,30 +162,46 @@ func (d *sigtranDriver) request(b []byte) m3ua.DataRequest {
 
 func (d *sigtranDriver) Read() (link.Frame, error) {
 	for {
-		m, err := d.assoc.ReadData(d.pair.ctx)
+		m, err := d.assoc.ReadData(d.ctx)
 		if err != nil {
 			return link.Frame{}, err
 		}
-		if !d.pair.usable() {
+		if !d.usable() {
 			return link.Frame{}, ErrTransport
 		}
-		f, err := d.decode(m)
-		if err == sigtran.ErrNotice {
-			d.pair.notices.Add(1)
-			continue
+		if frame, report := d.ingress(m); report {
+			return frame, nil
 		}
-		// An invalid message produces an empty path. The transport worker
-		// counts it as dropped without disturbing other dialogues.
-		if err != nil {
-			return link.Frame{}, nil
-		}
-		return f, nil
 	}
 }
 
+// Only validated UDT carries a path and payload. Return notices belong
+// to the adapter. The transport worker accounts for other rejected frames.
+func (d *sigtranDriver) ingress(m *m3ua.DataMessage) (link.Frame, bool) {
+	f, err := d.decode(m)
+	switch err {
+	case nil:
+		return f, true
+	case sigtran.ErrNotice:
+		d.notices.Add(1)
+		return link.Frame{}, false
+	case sigtran.ErrRoute:
+		return link.Frame{}, true
+	default:
+		return link.Frame{Malformed: true}, true
+	}
+}
+
+func (d *sigtranDriver) sameAssociation(id m3ua.AssociationID, epoch uint64) bool {
+	return uint64(id) == d.path.Association && epoch == d.path.Epoch
+}
+
 func (d *sigtranDriver) decode(m *m3ua.DataMessage) (link.Frame, error) {
-	if m == nil || m.ProtocolData == nil || m.Stream == 0 || m.AS != d.pair.key || !d.pair.matchesScope(m.Scope) ||
-		uint64(m.Association) != d.path.Association || m.Epoch != d.path.Epoch {
+	if m == nil || m.ProtocolData == nil {
+		return link.Frame{}, sigtran.ErrData
+	}
+	if m.Stream == 0 || (d.inStreams != 0 && m.Stream >= d.inStreams) || m.AS != d.key || !matchesScope(d.key, m.Scope) ||
+		!d.sameAssociation(m.Association, m.Epoch) {
 		return link.Frame{}, sigtran.ErrRoute
 	}
 	pd := m.ProtocolData

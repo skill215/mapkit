@@ -53,6 +53,12 @@ func (p Procedure) operation() tcap.LocalCode { return p.binding().operation }
 // Procedure identifies a Begin by both the AARQ context and local
 // operation. Backward frames must use the original transaction binding.
 func (e Envelope) Procedure() (Procedure, error) {
+	return e.procedure(nil)
+}
+
+// Record only definite binding failures. The same public errors also
+// cover missing proposals, linked Invokes and unsupported user information.
+func (e Envelope) procedure(d *EnvelopeInspection) (Procedure, error) {
 	if e.kind != Begin {
 		return 0, ErrTCAP
 	}
@@ -61,6 +67,9 @@ func (e Envelope) Procedure() (Procedure, error) {
 	}
 	a := e.dialogue.Request
 	if !tcap.OffersVersion1(a.ProtocolVersion) {
+		if d != nil {
+			d.UnsupportedContext = true
+		}
 		return 0, ErrDialogue
 	}
 	if len(e.components) != 1 || e.components[0].Invoke == nil || e.components[0].Invoke.LinkedID != nil {
@@ -80,7 +89,13 @@ func (e Envelope) Procedure() (Procedure, error) {
 		}
 	}
 	if matched {
+		if d != nil {
+			d.UnsupportedOperation = true
+		}
 		return 0, ErrComponent
+	}
+	if d != nil {
+		d.UnsupportedContext = true
 	}
 	return 0, ErrDialogue
 }

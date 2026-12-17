@@ -119,6 +119,48 @@ class CandidateTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "file set differs"):
             candidate.verify_download(source, snapshot)
 
+    def test_released_clients_and_api_are_commit_bound(self):
+        baseline = candidate.clean_revision()
+        with patch.object(candidate, "BASELINE", baseline):
+            self.assertNotEqual(candidate.RELEASE, "v0.1.0")
+            sample = "examples/srism/main.go"
+            with (self.repo / sample).open("ab") as source:
+                source.write(b"\n// Synthetic candidate edit.\n")
+            self.commit()
+            snapshot = candidate.inventory(False)
+            previous = candidate.previous_release(snapshot)
+            self.assertEqual(previous[sample], self.git("show", f"{baseline}:{sample}"))
+            self.assertNotEqual(previous[sample], snapshot[sample])
+            snapshot[candidate.BASELINE_API] = b"regenerated"
+            with self.assertRaisesRegex(SystemExit, "differs from the release"):
+                candidate.previous_release(snapshot)
+
+    def test_clients_exclude_library_code(self):
+        demo = self.root / "client"
+        public = {
+            "runtime_test.go": b"package mapkit_test\n",
+            "codec/wire_test.go": b"// header\npackage codec_test\n",
+            "codec/testdata/sample.hex": b"00",
+            "examples/hello/main.go": b"package main\n",
+        }
+        private = {
+            "go.mod": b"module wrong",
+            "codec/wire.go": b"package codec\n",
+            "codec/wire_internal_test.go": b"package codec\n",
+            "internal/dialogue/table_test.go": b"package dialogue_test\n",
+        }
+        candidate.write_clients(demo, public | private)
+        actual = {p.relative_to(demo).as_posix(): p.read_bytes() for p in demo.rglob("*") if p.is_file()}
+        self.assertEqual(actual, public)
+        with self.assertRaisesRegex(SystemExit, "Missing external"):
+            candidate.write_clients(self.root / "empty", private)
+
+    def test_digest_includes_names_and_bytes(self):
+        digest = candidate.inventory_digest
+        self.assertEqual(digest({"a": b"a", "b": b"b"}), digest({"b": b"b", "a": b"a"}))
+        self.assertNotEqual(digest({"a": b"a"}), digest({"b": b"a"}))
+        self.assertNotEqual(digest({"a": b"a"}), digest({"a": b"b"}))
+
     def test_release_tag_must_match_clean_head(self):
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "tag", "--no-sign", "-a", candidate.RELEASE, "-m", "Synthetic release")

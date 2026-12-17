@@ -2,11 +2,59 @@
 SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
-SPDX-AI-Scope: Initial public module release and protocol library changes.
+SPDX-AI-Scope: Public module releases, compatibility and protocol library changes.
 SPDX-AI-Date: 2026-12-17
 -->
 
 # Changelog
+
+## v0.2.0
+
+Use `go get github.com/skill215/mapkit@v0.2.0` for the tagged module.
+All [v0.1.0 declarations](docs/api-v0.1.0.md) remain available in the
+[v0.2.0 API](docs/api-v0.2.0.md). Go 1.27.5 and the dependency pins are unchanged.
+Existing callers can keep their Start, Submit and synchronous APIs. The
+new [correlation example](examples/correlation/main.go) shows how to
+use a memory pair with overlapping calls, reverse replies and cancellation.
+The [qualification record](docs/validation.md#v020-source-candidate)
+separates local checks from publication and interoperability.
+
+- Added [OpenSIGTRAN](docs/sigtran-endpoint.md) for Linux builds with
+  `mapkit_sctp`. A Node can reserve a peer alias during asynchronous
+  setup, observe local readiness, exchange MAP calls on a dedicated
+  association and join shutdown. An SGP can withdraw its destination.
+  [Two-process tests](docs/validation.md#k62-both-sctp-orientations)
+  cover both SCTP orientations, both MAP initiators, all six operations,
+  overlapping dialogues, link loss and capability changes on reconnect.
+
+- Fixed a race during single-ended link retirement. Once a worker
+  records loss of eligibility, a healthy sample cannot re-enable that
+  generation. [Routing and retirement tests](docs/validation.md#k63-routing-and-retirement)
+  cover local refusal, live destination and AS loss, stale handles and
+  five dedicated associations sharing application Nodes.
+
+- Added [discard diagnostics](docs/diagnostics.md). Inspect component
+  forms offline and read fixed-size counts for unverified ingress and
+  verified peer traffic. Existing decoder errors keep their identities.
+
+- Added [Call.Info and CallInfo](docs/call-identity.md) to all six MAP
+  call families. BeginEnqueued records the first local submission
+  independently of the final outcome. Existing calling signatures remain
+  unchanged.
+- Prevented link generation reuse at exhaustion. A Linux loopback pair
+  reserves both local generations together.
+
+- Added a [single-UDT regression](sigtran/forward_sm_test.go) for a
+  [full-length GSM 7-bit delivery](docs/forward-sm.md#will-the-message-fit).
+  A change to either SCCP address or the MAP service centre can affect fit.
+
+The [Linux profile](docs/sigtran-endpoint.md#static-profile) binds one
+Peer per association. Configure inbound and outbound routes separately
+with the same AS scope and one explicit routing context. The ASP needs
+explicit DAVA for its outbound DPC. Each dialogue carries one Invoke and
+each message must fit one UDT. Applications own route authorization,
+reconnects and retries. There is no automatic replay or transparent gateway transfer.
+Independent peer interoperability and mapsim migration remain unverified.
 
 ## v0.1.0 · 2026-12-17
 

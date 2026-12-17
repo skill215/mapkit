@@ -305,17 +305,26 @@ func TestTransportOversizedIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		generation, err := generations.reserve(1)
+		if err != nil {
+			t.Fatal(err)
+		}
 		n.mu.Lock()
-		p := n.attachTransportLocked(syntheticPath, 2, PeerCapabilities{}, s, len(raw))
+		p := n.attachTransportLocked(syntheticPath, 2, PeerCapabilities{}, s, len(raw), generation)
 		n.mu.Unlock()
 		first := submitTransport(t, t.Context(), p)
 		begin := s.begin(t)
 		q := syntheticQuery
 		q.CorrelationID = Some(CorrelationID{SIPURIB: "sip:user@example.invalid"})
+		oversized, err := p.StartSRISM(t.Context(), q)
+		if err != nil || oversized.Info().BeginEnqueued {
+			t.Fatalf("oversized Begin: %v, %v", oversized, err)
+		}
+		checkOutcome(t, oversized.Done(), SRISMOutcome{Err: ErrTransport})
 		if _, err := p.SendRoutingInfoForSM(t.Context(), q); err != ErrTransport {
 			t.Fatal(err)
 		}
-		if got := p.TransportStats(); got != (TransportStats{Generation: p.port.Remote().Generation, Oversized: 1}) {
+		if got := p.TransportStats(); got != (TransportStats{Generation: p.port.Remote().Generation, Oversized: 2}) {
 			t.Fatal(got)
 		}
 		s.ack <- nil
@@ -324,7 +333,7 @@ func TestTransportOversizedIsolation(t *testing.T) {
 		p.Close()
 		fresh, _ := attachStalled(t, n, 1)
 		old, current := p.TransportStats(), fresh.TransportStats()
-		if !old.Retired || old.Oversized != 1 || current.Generation == old.Generation || current != (TransportStats{Generation: fresh.port.Remote().Generation}) {
+		if !old.Retired || old.Oversized != 2 || current.Generation == old.Generation || current != (TransportStats{Generation: fresh.port.Remote().Generation}) {
 			t.Fatal(old, current)
 		}
 		requireProcedureDrain(t, n)
@@ -657,6 +666,10 @@ func TestTransportPathBinding(t *testing.T) {
 		synctest.Wait()
 		if got := n.Stats(); got != (Stats{Pending: 1, Dialogues: 1, Dropped: 8}) {
 			t.Fatal(got)
+		}
+		g := p.TransportStats().Generation
+		if p.IngressStats() != (IngressStats{Generation: g, RouteMismatch: 8}) || p.DiscardStats() != (DiscardStats{Generation: g}) {
+			t.Fatal(p.IngressStats(), p.DiscardStats())
 		}
 		s.inject(t, answer)
 		checkOutcome(t, done, SRISMOutcome{Reply: UnknownSubscriber{}})

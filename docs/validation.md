@@ -8,6 +8,14 @@ SPDX-AI-Date: 2026-12-17
 
 # Validation
 
+See [K7.2 call identity](#k72-call-identity), [K7.1 discard diagnostics](#k71-discard-diagnostics),
+[K6.1 single-ended SIGTRAN](#k61-single-ended-sigtran),
+[K6.2 both SCTP orientations](#k62-both-sctp-orientations),
+[K6.3 routing and retirement](#k63-routing-and-retirement),
+[K9 local qualification](#k9-local-qualification)
+and the [v0.2.0 source candidate](#v020-source-candidate). The [v0.2.0 acceptance matrix](roadmap/v0.2.0-acceptance.md)
+tracks pending gates. The procedure evidence below records v0.1.0 coverage.
+
 ## Evidence matrix
 
 | Procedure and role | Fixed bytes | Memory API | Linux SIGTRAN loopback | Independent peer |
@@ -661,6 +669,444 @@ separate from branch verification. On the tagged checkout, follow the
 and confirm the [quick start](../README.md#quick-start) in a new module
 without any replacement directive.
 
+## K7.2 call identity
+
+Local run on 2026-12-17, Linux amd64, Go 1.27.5, uncommitted worktree
+based on `4c21658e0a`. The [public consumer](../call_info_test.go)
+uses only exported APIs. The [internal tests](../call_info_internal_test.go)
+use a barrier at the actual Send boundary and virtual time. The barrier
+exists only in tests. Start never invokes a handler inline. A separate
+receiver can enter the handler while Start is still running.
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| I1 | Pass | TestCallInfoAllProcedures checks both directions for all six procedures, distinct MT and MO profiles, mutation of a copy, concurrent readers and stability through completion, close and reopen. |
+| I2 | Pass | TestCallInfoEqualOTIDs reverses only endpoint names across three origins. TestCallInfoSignedInvoke injects −128, −1, 0 and 127 with exact OTID bytes. The outbound allocator still uses 1. TestCallInfoGenerationExhaustion races reservations at the final three values. The [dialogue tests](../internal/dialogue/table_test.go) cover 32-bit exhaustion. |
+| I3 | Pass | TestCallInfoEarlyHandler forces callback entry before Start returns. TestCallInfoEarlyReceive takes the inbound before registry publication. A shared application lock protects lookup. TestCallInfoTransportQueue keeps a writer blocked while the next submissions return. |
+| I4 | Pass | TestCallInfoAdmission checks pre-Call errors. TestCallInfoSendRaces crosses a real empty or full memory queue with cancellation, timeout and close. TestCallInfoTransportQueue and [TestTransportOversizedIsolation](../transport_test.go) separate local rejection from later link loss. |
+| I5 | Pass | TestCallInfoConcurrentRegistration runs 32 identical requests, switches revision after 16 admissions, then replies in reverse wire order with results and MAP errors. Repeated with cancellation, expiry, shutdown and reconnect. TestCallInfoDelayedDecision releases an unused handle when its caller expires before the reply. |
+| I6 | Pass | The [memory procedure matrix](../procedure_matrix_test.go) checks Info on all three response paths. [TestWaitForEnd](../continue_ingress_test.go) retains the original OTID after a terminal Continue through delayed End, lost End, disconnect and shutdown. TestCallInfoCapacityDrop reproduces the [capacity case](roadmap/v0.2.0-acceptance.md#capacity-counterexample). |
+
+With two outbound slots, one inbound slot, depth four and 60 s budgets,
+both local Begins entered the queue. The receiver held one request and
+dropped the other. After Ignore, both calls were pending at 5, 10 and
+59 s. Both completed once with ErrTimeout at 60 s. Closing at 5 s in
+the control run produced two ErrTransport outcomes. Neither path changes
+the enqueue evidence. This is why a simulator cannot wait for a decision
+on every admitted operation.
+
+The full ordinary and race suites passed in 17 packages. The focused
+suite passed 50 shuffled race repetitions. The tagged socket-free suite
+passed 10. The [API check](../internal/apicheck/main.go) retained every
+released declaration with exactly two additions in the default build,
+CallInfo and Call.Info. The optional driver adds no further changes.
+
+For a source compatibility check, a temporary module imported the
+worktree through a local file proxy with no replacement. Its 33 Go files
+were copied unchanged from the v0.1.0 tag, including root black-box tests
+and the examples. The consumer and ten default example packages passed
+under the race detector. The tagged loopback example compiled without
+opening a socket. The worktree check below exercises the newer consumer
+tests separately.
+
+```sh
+export GOWORK=off GOTOOLCHAIN=local MAPKIT_SCTP_LOOPBACK=0
+go test -mod=readonly -race -shuffle=on -count=50 -timeout=150s \
+  -run='^(Test(CallInfo|WaitForEnd|ProcedureMatrixMemory|TransportOversizedIsolation)|ExampleCall_Info)' .
+go test -mod=readonly -tags mapkit_sctp -race -count=10 -shuffle=on \
+  -run='^Test(SIGTRAN|CallInfo|TransportOversizedIsolation)' -skip='^TestSIGTRANLoopback' -timeout=90s .
+python3 -B scripts/check_candidate.py --worktree
+```
+
+These results establish local identity and submission semantics. The
+mapsim HTTP path, live Linux loopback, separate processes, independent
+peers and real applications were outside this run.
+
+## K7.1 discard diagnostics
+
+Local run on 2026-12-17, Linux amd64, Go 1.27.5, uncommitted K7.2 and
+K7.1 changes on `main` at `4c21658e0a`. The [diagnostic contract](diagnostics.md)
+covers standalone inspection, memory and socket-free transport tests.
+All traffic is synthetic.
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| D1 | Pass | [Inspection tests](../codec/inspection_test.go) cover malformed and oversized input, empty, single, partial and multiple components including both mixed orders. Typed and standalone errors retain direct sentinel equality. The version test changes the protocol BIT STRING in the existing Begin fixture. |
+| D2 | Pass | [TestDiscardContinue and TestDiscardBeginBinding](../diagnostics_internal_test.go) check acceptance, OTID, deadline, a later valid reply and both Gateway v3 bindings. [Typed failures](../diagnostics_test.go) and [missing handlers](../procedure_matrix_test.go) produce no diagnostic drop. |
+| D3 | Pass | Duplicate Begin wins over exhausted inbound capacity. The [two-call capacity test](../call_info_test.go) charges the receiver once. [Wrong paths](../transport_test.go), wrong generation, unknown DTID and [cross-direction collisions](../continue_ingress_test.go) preserve the aggregate split. [TestSIGTRANIngressStats](../sigtran_driver_linux_test.go) injects bad SCCP, a matching UDTS, malformed TCAP and a wrong calling SSN. Expect one notice and three drops in distinct buckets. |
+| D4 | Pass | Concurrent retirement and stale-worker tests preserve monotonic snapshots and independent generations. Counters saturate at MaxUint64. The [public contract test](../diagnostics_test.go) verifies copied snapshots, zero allocations per read in this run, and an exact set of uint64 fields without identity or payload buffers. No event stream ships. |
+
+Both default suites passed in 17 packages. The diagnostic suite passed
+100 shuffled race repetitions, the K7.2 subset 50 and the tagged
+socket-free subset 10. FuzzInspectComponents and FuzzSRISM each passed
+100,000 executions. Additional regression checks covered 100 repetitions
+of dispatch, worker and transport tests, three mixed-load repetitions,
+85 benchmark smoke cases under race detection and nine candidate tests.
+
+The [development inventory](api-v0.2.0.md) preserves all 563 released
+declarations. K7.1 adds 12 declarations after the two K7.2 additions.
+The unchanged 33 Go files from the tagged consumer passed the separate
+module check again, including a tagged build of the loopback example.
+
+```sh
+export GOWORK=off GOTOOLCHAIN=local MAPKIT_SCTP_LOOPBACK=0
+go test -mod=readonly -race -shuffle=on -count=100 -timeout=150s \
+  -run='^Test(Inspect|Discard|UnsupportedComponents|TransportPathBinding|PeerOTID|RejectBinding|CallInfoCapacityDrop)' . ./codec
+go test -mod=readonly -tags mapkit_sctp -race -count=10 -shuffle=on \
+  -run='^Test(SIGTRAN|CallInfo|TransportOversizedIsolation)' -skip='^TestSIGTRANLoopback' -timeout=90s .
+go test -mod=readonly ./codec -run='^$' -fuzz='^FuzzInspectComponents$' -fuzztime=100000x -parallel=2
+python3 -B scripts/check_candidate.py --worktree
+```
+
+The tagged tests inject decoded M3UA DATA at the adapter boundary.
+Live Linux loopback, two-process endpoints, independent interoperability,
+mapsim HTTP integration and real applications were outside the K7.1 run.
+
+## K6.1 single-ended SIGTRAN
+
+Local run on 2026-12-17 with Go 1.27.5, Linux amd64, `main` at
+`4c21658e0a82c973519ad20c125a6e89e8c78690` plus uncommitted work for
+K6.0, K7.2, K7.1 and K6.1. The [endpoint contract](sigtran-endpoint.md)
+uses the pinned gomaja revisions. Default builds exclude native transport
+packages. The new API requires `linux && mapkit_sctp`.
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| L1 | Pass | [Profile and alias tests](../sigtran_link_linux_test.go) reject invalid arguments, mismatched AS scope and address metadata. Present zero survives configuration. Sixteen concurrent opens have one winner. Memory, loopback and private transport attachments cannot take the alias during setup, traffic or cleanup. |
+| L2 | Pass | Virtual time crosses five blocked stages with four stop causes, including a late report return. Seven withdrawal cases cover success, failure, timeout and interruption. First-read failure retires its generation. A blocked driver close allows the other Node-owned link to stop. [Real listener tests](../sigtran_endpoint_linux_test.go) rebind one port across lifetime cancellation, Node close, expiry and explicit close. |
+| L3 | Pass | [Destination and DATA checks](../sigtran_driver_linux_test.go) cover absent, stale, wrong-source, ambiguous and wrong-scope evidence, stream limits and route metadata. In the guest an unauthorized source fails before attachment, a wrong outbound DPC leaves the ASP waiting while the SGP is ready, and a mismatched SCCP party increments RejectedRoutes without inbound admission. |
+| L4 | Pass | [Two public Go processes](../sigtran_process_linux_test.go) each own one Node. The ASP dials a listening SGP. Two direct Gateway v3 SRI-SM calls return a result and unknownSubscriber on independently configured asymmetric routes. Each process checks its own generation. The coordinator compares exact OTID octets and signed Invoke IDs. Both processes verify cleanup after withdrawal. |
+
+### Socket-free regression
+
+Default tests and race tests passed in 17 packages. Tagged race tests
+passed with live cases excluded. The SIGTRAN subset passed 100 shuffled
+race repetitions. The [development inventory](api-v0.2.0.md) contains
+603 declarations, including all 563 from v0.1.0. K6.1 adds 26 tagged
+declarations. An independent local module built the unchanged 33 Go files
+from the v0.1.0 public tests and examples against the working library.
+Its race tests passed and the tagged loopback program compiled.
+
+```sh
+export GOWORK=off GOTOOLCHAIN=local MAPKIT_SCTP_LOOPBACK=0
+go test -mod=readonly -race -count=1 -timeout=90s ./...
+go test -mod=readonly -tags mapkit_sctp -race -count=1 \
+  -skip='^TestSIGTRANLoopback' -timeout=120s ./...
+go test -mod=readonly -tags mapkit_sctp -race -count=100 -shuffle=on \
+  -run='^TestSIGTRAN' -skip='^TestSIGTRANLoopback' -timeout=90s .
+python3 -B scripts/check_candidate.py --worktree
+```
+
+### Isolated Linux evidence
+
+The guest used QEMU TCG, two virtual CPUs, no network adapter, loopback
+only and kernel `6.6.114.1-microsoft-standard-WSL2` with its matching
+SCTP module loaded inside the guest. No host module or setting changed.
+Build the binary on Linux amd64. Supply the race runtime dependencies,
+procfs, a writable temporary directory and the executable in the guest.
+Run the last two commands only in that isolated environment.
+
+```sh
+go test -mod=readonly -race -tags mapkit_sctp -c -o /tmp/mapkit.test .
+MAPKIT_SCTP_LOOPBACK=1 MAPKIT_LOAD_ROUNDS=100 GOMAXPROCS=2 \
+  /mapkit.test -test.v -test.count=1 -test.shuffle=on -test.timeout=240s \
+  -test.run='^TestSIGTRAN'
+MAPKIT_SCTP_LOOPBACK=1 GOMAXPROCS=2 \
+  /mapkit.test -test.v -test.count=3 -test.shuffle=on -test.timeout=240s \
+  -test.run='^TestSIGTRAN(LoopbackEndpoint|Endpoint|Destination|DataBinding|IngressStats)'
+```
+
+The complete SIGTRAN run passed 24 top-level tests including the original
+loopback procedure matrix and two mixed-load phases of 1,200 calls each
+with zero drops and zero unmatched replies. After adding the simultaneous
+shutdown check, the focused run passed 36 top-level executions across
+three repetitions, including three fresh process pairs. No guest case
+skipped or reported a data race.
+
+Only L4 establishes a two-process exchange. The paired loopback matrix
+and load results do not qualify the new endpoint for the
+[K6.2 matrix](roadmap/v0.2.0-acceptance.md#orientations). Reverse SCTP
+initiation, both MAP initiators across all six procedures, the K6.3 fault
+campaign, mapsim integration and an independent implementation remain
+unverified by this stage.
+
+## K6.2 both SCTP orientations
+
+Local run on 2026-12-17 with Go 1.27.5, Linux amd64, `main` at
+`4c21658e0a82c973519ad20c125a6e89e8c78690` plus uncommitted development
+through K6.2. The runtime, pinned modules and public API are unchanged
+from K6.1. The [process coordinator](../sigtran_process_linux_test.go)
+owns no Node. It starts two fresh processes for each orientation. Each
+uses the public API with one Node and a dedicated, asymmetric route pair.
+Only the association carries MAP messages. Files carry a bound address,
+test barriers and identity reports. A missing child pass, failed exit or
+missing report fails the parent.
+
+| Gate | SCTP dialer → listener | ASP calls | SGP calls | Result |
+| --- | --- | ---: | ---: | --- |
+| T1 | G (ASP) → H (SGP) | 36 | 36 | 72 passed |
+| T2 | H (SGP) → G (ASP) | 36 | 36 | 72 passed |
+
+The ASP initiates M3UA activation in both orientations. The pinned
+go-m3ua Dial and Accept paths start the same association monitor.
+Its ASP state machine initiates ASP Up and then ASP Active. The test
+observes local SCTP, AS, destination, route and peer readiness through
+mapkit. It does not inspect control packets. The SGP advertises its
+inbound DPC even when it dials.
+
+The [typed fixtures](../sigtran_matrix_linux_test.go) use the
+[K4.4 requests and expected replies](#k44--procedure-matrix). Each caller
+runs six operations, each with three response paths and two outcomes.
+Direct End must leave Accepted open. For Continue then End, the caller
+observes acceptance with an outstanding Invoke before the responder can
+send End. For terminal Continue and empty End the caller must observe
+acceptance, one outcome and prompt dialogue release. MAP errors carry
+the exact expected typed reply and a nil Go error. MT uses DELIVER and
+MO uses SUBMIT in both directions.
+
+Each process checks its local alias, generation, complete typed request
+or reply, decision ownership and resource counts. The coordinator checks
+both reports against the ordered case list and matches the original OTID
+octets and signed Invoke ID by caller and operation. The two processes
+allocate generations independently. The eight direct SRI-SM cases
+are part of the 144. L4 remains a separate smoke test.
+
+### T3 overlap, loss and recovery
+
+The [dialogue checks](../sigtran_exchange_linux_test.go) add 38 calls
+per orientation outside the base count.
+
+| Calls per orientation | Check | Observed result |
+| ---: | --- | --- |
+| 12 | Alternate initiators across the six operations, hold every dialogue after Continue, then reply in reverse order | Six outbound and six inbound on each Node. All mixed success and MAP error results matched. |
+| 12 | Reopen with serving-node lists enabled on both sides | Both callers exercised three paths and two outcomes. Failed and registered node lists retained their values where applicable. |
+| 12 | Repeat the accepted overlap and close the dialer's link without withdrawal | The remote link retired independently. Every Call completed once with ErrTransport and every inbound handle became unusable. |
+| 2 | Reopen the same aliases with baseline capabilities | Fresh generations rejected old Peer calls and unsupported lists. After a refused list reply, each direction completed a plain report. |
+
+Both processes checked for empty Node state, zero discards, zero
+unmatched traffic, retired handles, joined links and the starting socket
+descriptor count. The interruption test closes the local association
+through the public API. It gives no physical network outage or SCTP
+retransmission evidence.
+
+### Repeating the orientation tests
+
+The socket-free suite ran 100 shuffled race repetitions. Its memory
+test reuses the 72 public cases and rejects missing, extra, duplicated,
+reordered and mismatched reports. The default and optional builds passed
+vet and race tests. The API inventory still contains 603 declarations.
+
+```sh
+export GOWORK=off GOTOOLCHAIN=local MAPKIT_SCTP_LOOPBACK=0
+go test -mod=readonly -tags mapkit_sctp -race -count=100 -shuffle=on \
+  -run='^TestSIGTRAN' -skip='^TestSIGTRANLoopback' -timeout=120s .
+go test -mod=readonly -tags mapkit_sctp -race -count=1 \
+  -run='^(TestSIGTRANProcessMatrix|ExampleSIGTRANConfig)$' -timeout=90s .
+python3 -B scripts/check_candidate.py --worktree
+go test -mod=readonly -tags mapkit_sctp -race -c -o /tmp/mapkit.test .
+```
+
+Use the [isolated guest setup](#isolated-linux-evidence) with the
+race-enabled binary installed as `/mapkit.test`. Run the following
+commands **inside the guest**. The original paired loopback and K6.1
+endpoint tests run separately.
+
+```sh
+export MAPKIT_SCTP_LOOPBACK=1 GOMAXPROCS=2
+/mapkit.test -test.v -test.count=3 -test.shuffle=on -test.timeout=240s \
+  -test.run='^TestSIGTRANLoopbackOrientations$'
+MAPKIT_LOAD_ROUNDS=100 /mapkit.test -test.v -test.count=1 -test.shuffle=on \
+  -test.timeout=240s -test.run='^TestSIGTRANLoopback' \
+  -test.skip='^TestSIGTRANLoopback(Orientations|RouteLoss|DedicatedTopology)$'
+```
+
+Three repetitions passed with six fresh process pairs, 432 base calls
+and 228 additional calls. No skips or data races were observed. The
+separate regression passed 14 top-level tests, including the original
+paired mixed load of 2,400 calls with no dropped or unmatched traffic.
+These results cover two instances of mapkit. The [K6.3 fault and topology
+checks](#k63-routing-and-retirement) have separate counts.
+
+## K6.3 routing and retirement
+
+Local run on 2026-12-17 with Go 1.27.5, Linux amd64, `main` at
+`4c21658e0a82c973519ad20c125a6e89e8c78690` plus uncommitted changes
+through K6.3. The [acceptance matrix](roadmap/v0.2.0-acceptance.md#routing-and-retirement)
+defines the static profile. The dependencies and public API stayed unchanged.
+
+### Controlled failures
+
+The [DATA tests](../sigtran_fault_linux_test.go) use encoded synthetic
+messages, the actual route checks, a controlled driver and a write
+function at the gomaja boundary. The [retirement tests](../sigtran_retirement_linux_test.go)
+control scheduling with virtual time. These checks require no SCTP sockets.
+
+| Gate | Observed result |
+| --- | --- |
+| R1 | All 13 DATA metadata variations and 14 called or calling address variations were rejected before TCAP lookup. Each frame contained a valid reply to a live call. A matching UDTS counted once and the correct End still completed the call. |
+| R2 | An exact-size Begin passed. One extra octet refused only that submission. A full queue refused an End after terminal Continue and one additional Begin, giving two queue refusals and one partial response. A short write retired the link with the original BeginEnqueued still true. |
+| R3 | A loss between enqueue and write prevented submission to gomaja. The first loss survived a competing monitor or healthy writer sample. A blocked withdrawal racing its deadline and Close returned the winning cause and never restored readiness. |
+| R4 | Node, Link and Peer closure raced cancellation and write failure with both workers blocked. An accepted request, a queued Begin, a pending call and a dialogue awaiting only End drained. The driver closed once and the alias and queue were released. |
+| R5 | An epoch change retired the old generation. Reopening the alias rejected stale calls, a delayed callback, old inbound decisions and the previous list capability. An old Peer could not deliver a reply even with the new DTID. A delayed old DTID on the new Peer counted once as unmatched. The fresh call completed without replay. |
+
+The R3 regression exposed a window before a worker acquired the Node
+lock. Another worker could sample a healthy AS and send after loss.
+The [supervisor and workers](../sigtran_lifecycle_linux.go) now share
+the first failure for the generation. A local refusal after that
+observation leaves BeginEnqueued false. Earlier submissions retain their
+evidence. There is no cancellation guarantee for an upstream write in progress.
+
+### Five dedicated links
+
+R6 passed with the same [public scenario](../sigtran_topology_linux_test.go)
+in memory and in five Linux processes. Each Node had 32 slots per direction.
+Every pair had two explicit routes. Labels and scope could repeat across
+associations. The coordinator compared both observations of every original
+OTID and Invoke ID in order, scoped by caller. Generations stayed local.
+
+| Dialogues per run | Application sequence and assertions |
+| ---: | --- |
+| 3 | SRI-SM on GH, MT on GM after independent authorization, then MO on MI. Unknown, expired, unauthorized, stale generation, wrong Peer, IMSI or MSC references failed selection. |
+| 3 | Report on GH, Ready on VH and Alert on HI completed as independent dialogues. |
+| 4 | Hold GH, VH and GM after acceptance. G closes GM. Only GM fails and its grant becomes unusable. A new GH call succeeds before VH and the original GH call finish. All five Nodes drain. |
+
+The application grant lives only in the test. This run supplies no mapsim
+migration, subscriber policy or independent peer evidence.
+
+### Repeating the routing checks
+
+The default and tagged builds passed vet and race tests across 17 packages.
+The socket-free tagged suite passed 100 shuffled repetitions. The worktree
+preview runs the public memory scenario from a separate Go module.
+
+```sh
+export GOWORK=off GOTOOLCHAIN=local MAPKIT_SCTP_LOOPBACK=0
+go test -mod=readonly -race -tags mapkit_sctp -count=100 -shuffle=on \
+  -run='^TestSIGTRAN' -skip='^TestSIGTRANLoopback' -timeout=120s .
+python3 -B scripts/check_candidate.py --worktree
+go test -mod=readonly -tags mapkit_sctp -race -c -o /tmp/mapkit.test .
+```
+
+Install the race-enabled binary in the [isolated Linux guest](#isolated-linux-evidence).
+Run the following command **inside that guest** with only loopback available.
+
+```sh
+MAPKIT_SCTP_LOOPBACK=1 GOMAXPROCS=2 /mapkit.test -test.v -test.count=3 \
+  -test.shuffle=on -test.timeout=240s \
+  -test.run='^TestSIGTRANLoopback(RouteLoss|DedicatedTopology)$'
+```
+
+Three repetitions passed without skips or races. The [live tests](../sigtran_native_fault_linux_test.go)
+repeated the wrong calling party, UDTS, exact size and local oversize
+checks. A scoped DUNA and a separate ASP Inactive handshake initiated
+retirement at the destination and AS layers respectively while SCTP
+was established. Concurrent local shutdown also restored the original
+socket count. The five-process runs matched 30 dialogues in total.
+Separate regressions repeated the 144-case orientation matrix three times
+with 76 extra calls per run and the 14 earlier loopback tests once,
+including 2,400 mixed calls without drops or unmatched replies.
+All live checks used the same mapkit implementation. Short writes,
+epoch changes and delayed callbacks were injected locally.
+
+## K9 local qualification
+
+**2026-12-17 · Go 1.27.5 · Linux amd64 · uncommitted preview**
+
+The base was `main` at `4c21658e0a82c973519ad20c125a6e89e8c78690`.
+The preview included the untracked development files. To let this
+record change without hashing itself, the tested input digest covers
+all non-Markdown files plus the two API inventories. The 217 inputs
+had SHA-256 `059e20a856d47fe3cf92d2373ff3f1e99de98d0cae9b4f1e7b87875638c048a6`.
+The [candidate script](../scripts/check_candidate.py) separately
+checks every file including documentation and reports the full digest.
+
+| Gate | Local evidence |
+| --- | --- |
+| Packaging and API | Formatting, dependency verification, tidy, build and vet passed. The default dependency graph excluded the native transport. Both API inventories matched. All 563 released declarations remain among the 603 candidate declarations. The module files, toolchain pin and license match v0.1.0. |
+| Offline and memory | 18 packages passed default tests, default race tests and tagged race tests without sockets. The full default race suite passed 50 shuffled rounds. I1–I6 and D1–D4 passed 20 targeted rounds. Dispatch and transport shutdown passed 100 rounds. |
+| Pressure and recovery | Three rounds of two phases with 2,400 memory calls each completed 14,400 normal calls with zero drops or unmatched responses. The separate pressure test produced the expected eight drops and 48 late responses per round. |
+| Fuzzing and benchmarks | All nine targets passed 100,000 executions each, including FuzzInspectComponents. All 85 workloads ran under race detection. See the [separate timing comparison](benchmarks.md#k9-comparison-with-v010). |
+| Build portability | All default packages passed on Linux amd64 with cgo disabled. Linux 386 and Windows amd64 passed default cross-builds only. |
+| Linux driver | 100 shuffled socket-free race rounds covered the deterministic L and R cases. One race-enabled binary ran the live groups below in separate isolated guest boots. |
+| Dependency review | The eight default and ten tagged gomaja modules matched the [license inventory](release-readiness.md#dependency-inventory). A local tagged govulncheck run reported no findings against the database dated 2026-12-16 21:59:06 UTC. Repeat at release time. |
+
+### Isolated Linux reruns
+
+Use the [guest configuration](#isolated-linux-evidence) with no network
+interface except loopback. The host kept live SCTP tests disabled. The
+following counts exclude all socket-free checks. None of the selected
+guest tests skipped or reported a race.
+
+| Group | Repetitions | Result |
+| --- | ---: | --- |
+| Earlier paired loopback and single-ended endpoint checks | 1 | 14 top-level tests including L4 and 2,400 mixed calls without drops or unmatched replies |
+| [Both orientations](#repeating-the-orientation-tests) | 3 | 432 base exchanges and 228 extra overlap, capability, interruption and recovery calls |
+| [Route loss and five roles](#repeating-the-routing-checks) | 3 | Four live fault cases per run and 30 five-process dialogues in total |
+
+### Compatibility and release boundary
+
+The [local file proxy](release-readiness.md#local-candidate-check)
+supplies a single synthetic module version to a separate consumer.
+The 31 original v0.1.0 external test files and 39 preview files ran
+alongside their own examples and fixtures. The consumer checks the
+download byte for byte, runs both build profiles under race detection
+and builds the two tagged loopback examples without opening sockets.
+The [correlation example](../examples/correlation/main.go) also passed
+100 targeted race rounds. Twelve Python tests cover source isolation,
+the historical contract and version checks. Local workflow checks
+parsed the YAML and shell steps and used a stub CLI to reject mismatched
+main, tag or missing commit evidence. No release was created.
+
+## v0.2.0 source candidate
+
+**2026-12-17 · Go 1.27.5 · Linux amd64**
+
+| Evidence | Observed result |
+| --- | --- |
+| Frozen source | [`49f2d381cb4c596d3bbd6f6a7fd60d23773d02d2`](https://github.com/skill215/mapkit/commit/49f2d381cb4c596d3bbd6f6a7fd60d23773d02d2) passed [hosted CI](https://github.com/skill215/mapkit/actions/runs/50004131543). Tag verification and publication were skipped. |
+| Go resolution by SHA | `github.com/skill215/mapkit@v0.1.1-0.20261217074729-49f2d381cb4c`. All 243 downloaded files matched the frozen tree. The inventory SHA-256 was `173a2bf5c112f3cdff92d0d595f253bd680be219c1ed9ddc8868525d10908d0d`. |
+| External Go clients | The local file proxy and the public module each passed 29 packages per build with race detection, including unchanged v0.1.0 clients. The default examples ran and both loopback examples compiled. |
+| Linux sockets | The isolated guest repeated the three groups [above](#isolated-linux-reruns) on the frozen source. Every selected case passed. All endpoints used mapkit. |
+
+The mapsim consumer review reported 12 default and 13 tagged top-level
+tests passing 20 shuffled race rounds each. The probe used a separate Go
+module with `GOWORK=off`, no replacement and no live sockets. It exercised
+all six procedures, concurrent registration, deadlines, capacity loss,
+reconnection and link isolation. It found no blocking library gap within
+the agreed scope. These tests ran outside this repository.
+
+### Release preparation
+
+The [offline MT test](../sigtran/forward_sm_test.go) adds seven cases to
+the public consumer suite. The release preparation tree has 244 files,
+including 40 current external test files. The protocol sources, module
+pins and all 603 public declarations match the frozen candidate. The
+218 inputs measured by the [K9 method](#k9-local-qualification) had SHA-256
+`eaeb30976133506410f9fb41cc3e40015e61976011ebe5fcf623bbb95a6d415c`.
+
+On 2026-12-17 the local preparation run passed both race builds across
+18 packages, 50 shuffled default race rounds, 100 rounds of payload
+boundary checks in each build, 100 socket-free endpoint rounds and
+100 dispatch and shutdown rounds. It also passed three mixed-load runs,
+85 benchmark workloads under race detection and nine fuzz targets at
+100,000 executions each. A fresh race binary repeated all three
+[isolated Linux groups](#isolated-linux-reruns) with the same counts
+and no skips.
+
+```sh
+go test -mod=readonly -race -shuffle=on -count=100 \
+  -run='^Test(MTForwardSMUDTBudget|SingleMessageLimit)$' ./sigtran
+MAPKIT_SCTP_LOOPBACK=0 go test -mod=readonly -tags mapkit_sctp -race \
+  -shuffle=on -count=100 -timeout=90s \
+  -run='^Test(MTForwardSMUDTBudget|SingleMessageLimit|SIGTRANEndpointUDTBudget|TransportOversizedIsolation)$' ./sigtran .
+```
+
+Each later commit and the exact tag require their own
+[release checks](release-readiness.md#release-gates). The consumer
+review leaves [C1–C7](roadmap/v0.2.0-acceptance.md#consumer-compatibility),
+M3/M4 workflows, independent MAP interoperability and production traffic
+unverified.
+
 ## Reproduce the checks
 
 Use the Go release in [.go-version](../.go-version). Race detection on
@@ -675,17 +1121,23 @@ go mod verify
 go mod tidy -diff
 out=$(mktemp -d)
 go run -mod=readonly ./internal/apicheck > "$out/api.md"
-diff -u docs/api-v0.1.0.md "$out/api.md"
+diff -u docs/api-v0.2.0.md "$out/api.md"
 go build -mod=readonly ./...
 go vet -mod=readonly ./...
 go test -mod=readonly -count=1 -timeout=90s ./...
 go test -mod=readonly -race -count=1 -timeout=90s ./...
+go build -mod=readonly -tags mapkit_sctp ./...
+go vet -mod=readonly -tags mapkit_sctp ./...
+MAPKIT_SCTP_LOOPBACK=0 go test -mod=readonly -race -tags mapkit_sctp \
+  -skip='^TestSIGTRANLoopback' -count=1 -timeout=120s ./...
+go test -mod=readonly -race -shuffle=on -count=100 ./examples/correlation
 go test -mod=readonly -race -run='^Test(Transport|Procedure|Serve|HandlerExit|AbortedHandler|BoundedWorkers)' -shuffle=on -count=100 -timeout=120s .
 python3 -B scripts/test_check_candidate.py -v
 MAPKIT_LOAD_ROUNDS=100 go test -mod=readonly -race -run='^TestMixedLoad' -shuffle=on -count=3 -timeout=90s .
 go test -mod=readonly -race -shuffle=on -count=50 -timeout=160s ./...
 go test -mod=readonly -race -run='^$' -bench='^Benchmark(SRISM|TPDU|ForwardSM|AlertServiceCentre|ReportSMDeliveryStatus|ReadyForSM|TransportLifecycle|SIGTRAN)' -benchtime=32x -cpu=2 -timeout=90s . ./codec ./sms ./sigtran
 go test -mod=readonly ./codec -run='^$' -fuzz=FuzzSRISM -fuzztime=100000x -parallel=2
+go test -mod=readonly ./codec -run='^$' -fuzz='^FuzzInspectComponents$' -fuzztime=100000x -parallel=2
 go test -mod=readonly ./codec -run='^$' -fuzz=FuzzRelay -fuzztime=100000x -parallel=2
 go test -mod=readonly ./codec -run='^$' -fuzz=FuzzForwardSM -fuzztime=100000x -parallel=2
 go test -mod=readonly ./codec -run='^$' -fuzz=FuzzAlertServiceCentre -fuzztime=100000x -parallel=2
@@ -694,6 +1146,7 @@ go test -mod=readonly ./codec -run='^$' -fuzz=FuzzReadyForSM -fuzztime=100000x -
 go test -mod=readonly ./sms -run='^$' -fuzz=FuzzTPDU -fuzztime=100000x -parallel=2
 go test -mod=readonly ./sigtran -run='^$' -fuzz=FuzzSIGTRAN -fuzztime=100000x -parallel=2
 go run -mod=readonly ./examples/srism
+go run -mod=readonly ./examples/correlation
 go run -mod=readonly ./examples/failures
 go run -mod=readonly ./examples/routing
 go run -mod=readonly ./examples/hss
@@ -703,6 +1156,7 @@ go run -mod=readonly ./examples/alert
 go run -mod=readonly ./examples/report
 go run -mod=readonly ./examples/ready
 go run -mod=readonly ./examples/sigtran
+python3 -B scripts/check_candidate.py --worktree
 ```
 
 The benchmark command above exercises all workloads under race detection.

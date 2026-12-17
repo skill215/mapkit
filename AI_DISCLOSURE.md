@@ -109,6 +109,41 @@ release notes, tag verification, publication workflow and regression
 test for a mismatched checkout. Runtime code and dependency selections
 are unchanged from the candidate.
 
+Codex (GPT-6, OpenAI) prepared the v0.2.0 development plan, acceptance
+matrix, call identity, diagnostics and SIGTRAN endpoint designs under
+maintainer direction. This K6.0 review changed documentation only.
+
+Codex (GPT-6, OpenAI) implemented K7.2 call snapshots, enqueue accounting
+and generation exhaustion checks. The same disclosure covers the tests,
+consumer example, API checks, CI changes and documentation.
+
+Codex (GPT-6, OpenAI) implemented K7.1 structural inspection, ingress
+and discard counters, adapter changes, synthetic tests, the fuzz target,
+example, CI checks and documentation.
+
+Codex (GPT-6, OpenAI) implemented K6.1 single-ended SIGTRAN links, Node
+reservations and shared transport checks. This includes the compile-only
+ASP example, synthetic driver tests, isolated two-process tests, candidate
+verification, development API inventory and documentation.
+
+Codex (GPT-6, OpenAI) extended the K6.2 process harness, public MAP
+fixtures, socket-free checks, configuration example, candidate script and
+validation records. This stage used the existing runtime and dependencies.
+
+Codex (GPT-6, OpenAI) implemented K6.3 failure tracking and submission
+checks, adapter fault injection, live loss tests, a five-process topology,
+shared consumer fixtures, candidate checks and documentation.
+
+Codex (GPT-6, OpenAI) added K9 compatibility checks against the original
+v0.1.0 clients, the correlation example and its tests, v0.2.0 workflow
+guards, release notes, benchmark comparisons and qualification records.
+
+Codex (GPT-6, OpenAI) prepared the v0.2.0 installation and upgrade
+guides, public API inventory heading, release notes and validation record.
+The same disclosure covers the synthetic MT-ForwardSM test for the
+single-UDT limit. This work keeps the source candidate's protocol
+implementation and dependency selections unchanged.
+
 The default covers the hex fixtures. Go sources and tests carry
 file-level `SPDX-AI-*` declarations, following the conventions of
 [smppkit](https://github.com/skill215/smppkit/blob/main/AI_DISCLOSURE.md)

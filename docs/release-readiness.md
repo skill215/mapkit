@@ -6,9 +6,17 @@ SPDX-AI-Scope: Public Go module release review, prioritized gaps and acceptance 
 SPDX-AI-Date: 2026-12-17
 -->
 
-# v0.1.0 release readiness
+# v0.2.0 release readiness
 
-**Scope of v0.1.0** — The library
+[Source candidate](validation.md#v020-source-candidate) · [Release preparation](validation.md#release-preparation) · [API](api-v0.2.0.md) · [Upgrade notes](../CHANGELOG.md#v020)
+
+v0.2.0 adds [single-ended SIGTRAN](sigtran-endpoint.md),
+[call identity](call-identity.md) and [discard diagnostics](diagnostics.md).
+Keep the released v0.1.0 tag and its API inventory unchanged. The commands
+on this page target v0.2.0. Hosted CI, public resolution by commit and
+publication are separate gates.
+
+**Inherited scope** — The library
 covers both roles of all six [planned procedures](roadmap/v0.1.0.md)
 in the [offline and memory profiles](validation.md#evidence-matrix),
 including [K3.5 ReadyForSM](ready-for-sm.md). The optional Linux
@@ -25,17 +33,40 @@ source revision.
 
 ## Release gates
 
-Record the full commit, workflow run URL, resolved Go version and
-inventory digest together. Recheck after any change to the candidate.
+The [frozen candidate](validation.md#v020-source-candidate) passed the
+source, hosted CI and public revision checks. Its 243-file digest applies
+only to that tree. The release preparation branch includes an additional
+[MT boundary test](../sigtran/forward_sm_test.go). Record the full commit,
+workflow URL, resolved Go version and inventory digest for each revision.
 
 | Gate | Scope | Acceptance evidence |
 | --- | --- | --- |
 | Source | Clean checkout of the candidate | Review every path, confirm the [API baseline](api-v0.1.0.md), run [validation](validation.md#reproduce-the-checks) and compare downloaded bytes with the selected tree. |
 | Hosted CI | GitHub Actions on the exact SHA | Require a passing [Offline acceptance](../.github/workflows/ci.yml) run. The workflow opens no SCTP sockets. |
 | Public module | New consumer fetching the exact SHA | Run the [public revision check](#public-revision-check) with no replacement. Confirm file contents, module checksums, API tests and all examples. |
-| Release | Separate authorization to publish | Recheck the chosen release commit after integration. Verify the exact version, documentation and install path after tagging. |
+| Integration | Commit selected on main | Repeat the source, hosted CI and public module checks on that SHA. Compare its tree with the reviewed branch. Refresh the [dependency review](#dependency-inventory) and requalify changed inputs. |
+| Tag and publication | Separate authorization to publish | A new upstream `v0.2.0` tag starts [verification and publication](#tagged-module-and-github-release). Check installation in a clean module, documentation and release notes. |
+
+For pull requests, record the tested merge SHA separately from the branch
+head. The earlier push run covers the branch commit only. Keep the
+[consumer review](validation.md#v020-source-candidate) separate from the
+[application checks](roadmap/v0.2.0-acceptance.md#consumer-compatibility).
 
 ### Candidate inventory and API
+
+The API checker requires all 563 historical declarations in their
+original builds. The [v0.2.0 inventory](api-v0.2.0.md) has 603. The
+consumer check also compares the entire historical API file with the
+original Git blob.
+
+```sh
+export GOWORK=off GOTOOLCHAIN=local
+out=$(mktemp -d)
+go run -mod=readonly ./internal/apicheck > "$out/api.md"
+diff -u docs/api-v0.2.0.md "$out/api.md"
+```
+
+### Historical v0.1.0 candidate
 
 The [source candidate](https://github.com/skill215/mapkit/commit/d89047b23ad32ed90ed3292f32d63da8002eab1d)
 passed [hosted CI](https://github.com/skill215/mapkit/actions/runs/49965838857).
@@ -55,20 +86,14 @@ It covers the root, codec, sms and sigtran packages. The optional Linux
 driver adds seven declarations. CI compares both configurations using
 the pinned compiler. Inspect all differences, including changes to
 constants, aliases, struct layout, method sets and generic constraints.
-For an intentional API change, review the diff and update the baseline
-and upgrade notes together.
-
-```sh
-export GOWORK=off GOTOOLCHAIN=local
-out=$(mktemp -d)
-go run -mod=readonly ./internal/apicheck > "$out/api.md"
-diff -u docs/api-v0.1.0.md "$out/api.md"
-```
+Record additive changes in a separate inventory and the upgrade notes.
 
 ## Local candidate check
 
 On Linux with Go 1.27.5, Python 3.11 or later, Git and a C compiler, populate the
-dependency cache first. Run from the repository root.
+dependency cache first. Use a checkout with the v0.1.0 release commit
+`c1eb336be0d189ce2a88d2170ca9219f3863db0a` available locally. CI checks
+out full history. Run from the repository root.
 
 ```sh
 export GOWORK=off GOTOOLCHAIN=local
@@ -96,16 +121,20 @@ The [isolation tests](../scripts/test_check_candidate.py) create
 disposable Git repositories. They cover hidden untracked files,
 staged and unstaged edits, index flags, symlinks, a changed HEAD after
 capture, a missing example, a module replacement and a modified download.
+They also verify the historical baseline, consumer file selection and
+the sensitivity of the digest to both names and contents.
 
 The script serves a synthetic `v0.0.0-localtest` archive via a temporary
 file proxy. A second file proxy reads the populated dependency cache.
 The consumer starts with an empty module cache and the reviewed dependency
 checksums. It verifies the selected version, absence of a replacement
-and module checksums. It runs the public tests and all ten default example
-programs under race detection and builds the tagged loopback example
-without opening sockets. No publishing step is involved.
-This verifies the candidate's own public calls. Preserve an independent
-consumer contract for compatibility checks after the first release.
+and module checksums. It runs the candidate's external tests alongside
+the original v0.1.0 external tests and examples. Each set has its own
+directories for the root, codec, sms, sigtran and synthetic fixtures.
+Both import the same downloaded version of mapkit. Neither supplies a
+library implementation. The consumer runs both configurations with
+the race detector, skips live sockets, executes all eleven current
+default programs and builds both tagged loopback programs.
 
 ## Public revision check
 
@@ -128,7 +157,7 @@ a tag, changes the default branch or publishes a release.
 
 ## Tagged module and GitHub Release
 
-From a clean checkout with the local `v0.1.0` tag pointing to HEAD, run
+From a clean checkout with the authorized `v0.2.0` tag pointing to HEAD, run
 the following command with public network access.
 
 ```sh
@@ -140,13 +169,20 @@ version again after `go mod tidy`. The file comparison, module verification,
 race tests and examples are the same as in the public revision check.
 
 The [workflow](../.github/workflows/ci.yml) runs this check on a
-`v0.1.0` tag push. Only a new tag in the upstream repository enables
+`v0.2.0` tag push. Only a new tag in the upstream repository enables
 the separate publication job. The job has no checkout and runs no
 project code. It compares the tag and main with the tested commit,
 then uses [GitHub CLI](https://cli.github.com/manual/gh_release_create)
 with `--verify-tag` to publish the notes. A branch push, pull request
 or manual run cannot create the release. Investigate any failure before
 retrying the failed job. Preserve the published tag and its contents.
+
+After tag verification, run the [quick start](../README.md#quick-start)
+in a fresh module with `GOWORK=off`. Confirm that
+`go list -m -json github.com/skill215/mapkit` selects `v0.2.0` with no
+replacement. Check `go mod verify`, the example output and links from
+the GitHub Release. The earlier pseudo-version cannot prove that this
+installation path works.
 
 ### K5.1 review outcome
 
@@ -206,7 +242,8 @@ is optional. Keep any unverified capabilities out of the release claims.
 
 | Claim | Evidence still needed |
 | --- | --- |
-| Wider SIGTRAN support | [K4 loopback](validation.md#linux-loopback-checks) and [K5 load](validation.md#k5--bounded-load) cover static routes, six operations, withdrawal, disconnect, fresh reconnect, limits and teardown. Live restart and external connections remain unverified. |
+| Wider SIGTRAN support | [K6.3](validation.md#k63-routing-and-retirement) covers dedicated associations on loopback. Shared associations, live restart and external connections remain unverified. |
+| mapsim adoption | Run [C1–C7](roadmap/v0.2.0-acceptance.md#consumer-compatibility) on the migrated application. The library consumer tests exercise no HTTP server. |
 | Transparent gateway transfer | Validate the original bytes and return path before local admission, authorize the alternate responder and prevent duplicate replies. The [HSS example](../examples/hss/README.md) models A with function calls and runs B on a memory link. |
 | Independent interoperability | Record sanitized per-operation, per-role results from an authorized independent peer. Two mapkit nodes share the same codec. |
 | Production throughput | Specify hardware, transport, traffic mix, concurrency, latency distribution and loss. The current results apply to the synthetic local workloads only. |
@@ -237,7 +274,7 @@ go-sctp and go-ctxsync. All ten license files and the three notices
 listed above were present. Additional checksum entries support the Go
 module graph and upstream tests.
 
-A local `govulncheck -tags mapkit_sctp ./...` run built from
+The local release preparation scan with `govulncheck -tags mapkit_sctp ./...` built from
 `golang.org/x/vuln` v1.11.0 reported no findings with the database
 timestamp 2026-12-16 21:59:06 UTC. Repeat at the release revision with
 the current database. This scan covers known advisories only.

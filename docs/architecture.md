@@ -8,6 +8,10 @@ SPDX-AI-Date: 2026-12-17
 
 # Architecture and API contract
 
+v0.2.0 extends v0.1.0 with [call identity](call-identity.md),
+[discard diagnostics](diagnostics.md) and [single-ended SIGTRAN links](sigtran-endpoint.md).
+See the [validation record](validation.md#v020-source-candidate) for the scope of these checks.
+
 ## Ownership
 
 mapkit is the protocol library. An application such as mapsim builds
@@ -39,6 +43,7 @@ A successful SRI-SM reply makes no delivery or routing authorization decision.
 | [sms](../sms/sms.go) | DELIVER and SUBMIT, alphabet validation, segmentation and immutable TPDU bytes |
 | [sigtran](../sigtran/data.go) | Offline SCCP UDT and UDTS, M3UA DATA, exact scope and directional route checks |
 | [Linux pair](../sigtran_linux.go) and [driver](../sigtran_driver_linux.go) | Optional kernel SCTP loopback, statically provisioned M3UA, destination status and per-generation ingress |
+| [Single-ended link](../sigtran_link_linux.go), [lifecycle](../sigtran_lifecycle_linux.go) and [adapter](../sigtran_endpoint_linux.go) | Reserve one alias, authorize one socket and route pair, monitor role-local eligibility and join the generation |
 | [internal/dialogue](../internal/dialogue/table.go) | Shared local TID allocation, outbound dialogues, pending invokes, deadlines and generation-scoped disconnect |
 | [internal/link](../internal/link/link.go) | Peer identity, path metadata, TCAP payload ownership and the internal driver contract |
 | [Local connection](../connection.go) and [transport](../transport.go) | Generation attachment, bounded submissions, worker shutdown and local retirement |
@@ -83,6 +88,35 @@ loss fails outstanding calls and invalidates open inbound handles with
 `ErrTransport`. A fresh pair takes its capabilities from
 `SIGTRANLoopbackConfig.Capabilities`, including the Release 19 report
 list option.
+
+### Single-ended Linux link
+
+`OpenSIGTRAN` registers a shutdown callback under the Node lock before
+starting setup. The alias stays reserved through the last worker exit.
+Node.Close signals every reservation under that same lock before joining
+any link. Memory and loopback attachment check the same set. A successful
+setup installs the generation and both transport workers before waking
+waiters. The Node keeps ownership during teardown even after the Peer
+has left the active table.
+
+The link supervisor can interrupt a blocked Accept or destination report
+by closing its one gomaja endpoint. A separate worker establishes and
+monitors eligibility. Its state transitions and protocol admission share
+the Node lock. Socket operations and worker joins run outside it.
+The reader and writer share the loopback driver's DATA checks and query
+local eligibility on each transfer. Link status uses cached observations.
+The first observed failure is recorded atomically for this generation.
+The port consults that record before enqueueing. The writer checks it
+again after encoding, so a healthy sample cannot reopen a failed path
+while the other worker waits for the Node lock. A send already inside
+the upstream driver may still reach the peer.
+The SCTP dialer, M3UA role and MAP caller are independent choices.
+The ASP starts M3UA activation in either orientation. The SGP advertises
+the inbound destination. Each side may then initiate or respond to calls
+on its own Peer. MT and MO retain their respective TPDU directions.
+See the [link contract](sigtran-endpoint.md), [application guide](usage.md#open-one-side-of-a-sigtran-association),
+[two-process evidence](validation.md#k62-both-sctp-orientations) and
+[routing and retirement checks](validation.md#k63-routing-and-retirement).
 
 ## SRI-SM data and capabilities
 
@@ -140,7 +174,7 @@ the number of connections.
 | `MaxInbound` | 64 | Queued and delivered, undecided handles per node, allowed range 1–65536 |
 | `RequestTimeout` | 5 s | Absolute outbound budget from admission through End |
 | `InboundTimeout` | 5 s | Starts at admission on the receiving node |
-| `depth` | Invalid | Each direction of a memory link or Linux loopback pair, range 1–65536 |
+| `depth` | Invalid | Each outbound queue on a memory, loopback or single-ended link, range 1–65536 |
 
 The timers are independent. A remote caller timing out does not cancel a
 responder's work. The current profile uses one signed invoke ID per
@@ -198,6 +232,14 @@ its callback. Context cancellation alone emits no frame.
 the outbound table. `Dropped` includes invalid syntax, context or phase,
 active duplicate Begins, ingress identity conflicts and refused admission.
 
+Each drop updates a single [reason counter](diagnostics.md#accounting)
+under the same Node lock. IngressStats belongs to the receiving port
+before source verification. DiscardStats belongs to the verified Peer
+generation. The codec checks structure outside the lock. Retirement
+prevents a late worker from mutating either snapshot. Both counters
+and the aggregate Dropped total saturate. Transaction mismatches keep
+their separate Unmatched accounting.
+
 After TCAP framing, ingress resolves a backward Continue or End by
 peer, generation and exact DTID. An accepted responder can receive a
 bare End. An outbound transaction carries a combined operation and
@@ -253,6 +295,11 @@ as the SRI-SM methods below. The public `codec.Outcome` type underlies
 - `StartSRISM(ctx, req)` exposes the same outcome via `call.Done()`
   plus an acceptance signal and explicit Abort. See
   [caller abort](tcap-failures.md#explicit-caller-abort).
+- `call.Info()` preserves the original endpoint
+  IDs, generation, OTID bytes, signed Invoke ID, procedure and the local
+  Begin enqueue result. The transaction may finish before Start returns.
+  [Publish a memory registration](call-identity.md#concurrent-memory-registration)
+  under the same application lock used for inbound lookup.
 - `SendRoutingInfoForSM(ctx, req)` waits on `SubmitSRISM(ctx, req)`.
   The context bounds the invoke. A canceled context before
   admission, an invalid argument, a closed link, lack of capacity or ID
@@ -362,6 +409,10 @@ links before sending again. Retain no old handles for the new node.
 The [allocator tests](../internal/dialogue/table_test.go) check the
 last valid ID and rejection of stale replies on the replacement.
 
+The separate process-wide 64-bit generation allocator also fails with
+`ErrExhausted` before wraparound. Replacing a Node cannot reset that
+allocator. The two local loopback generations are reserved atomically.
+
 ### Transport lifetime
 
 `Peer.Close()` retires one generation. A memory pair locks its two
@@ -420,9 +471,11 @@ an application selects a gateway for an initial SMS-GMSC query A. A
 gateway lookup B for the same MSISDN needs the underlying IMSI and MSC
 number. The application must identify an authorized gateway origin before
 applying a subscriber forwarding rule. Never infer that relationship from
-arrival order. The configured peer label is sufficient only for the
-isolated memory topology. A future wire adapter must expose verified
-ingress and SCCP addressing separately from the adjacent signaling peer.
+arrival order. The memory example uses trusted peer labels. On a
+single-ended link, the application must authorize the configured alias,
+generation and static route together. The adapter checks the socket and
+SCCP addresses against that profile. It cannot establish the identity of
+a subscriber or distinguish multiple origins behind one shared gateway.
 
 The current handler runs after local admission. A nested outbound call
 creates a new dialogue and makes the application responsible for the

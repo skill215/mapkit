@@ -1,7 +1,7 @@
 # SPDX-AI-Disclosure: ai-generated
 # SPDX-AI-Model: GPT-6
 # SPDX-AI-Provider: OpenAI
-# SPDX-AI-Scope: Commit-bound inventory, worktree preview and local or public Go consumer verification.
+# SPDX-AI-Scope: Candidate inventory, v0.1.0 client compatibility and local or public Go consumer verification.
 # SPDX-AI-Date: 2026-12-17
 
 """Verify a local candidate, public HEAD revision or release tag. Nothing is published."""
@@ -11,21 +11,36 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 import zipfile
 
 MODULE = "github.com/skill215/mapkit"
 VERSION = "v0.0.0-localtest"
-RELEASE = "v0.1.0"
+RELEASE = "v0.2.0"
+# Pin the actual release commit. A movable branch or regenerated API file
+# cannot supply the clients used to prove backward compatibility.
+BASELINE = "c1eb336be0d189ce2a88d2170ca9219f3863db0a"
+BASELINE_API = "docs/api-v0.1.0.md"
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLES = ("alert", "failures", "forward", "hss", "ready", "report", "routing", "sigtran", "sms", "srism")
+EXAMPLES = ("alert", "correlation", "failures", "forward", "hss", "ready", "report", "routing", "sigtran", "sms", "srism")
 REQUIRED = {
     "go.mod", "go.sum", ".go-version", "LICENSE", "README.md", "AI_DISCLOSURE.md",
     "CHANGELOG.md", ".github/workflows/ci.yml", ".gitignore", "scripts/check_candidate.py",
     "scripts/test_check_candidate.py", "examples/loopback/main_linux.go",
-    "docs/api-v0.1.0.md", "internal/apicheck/main.go", "internal/apicheck/main_test.go",
+    BASELINE_API, "docs/api-v0.2.0.md", "internal/apicheck/main.go", "internal/apicheck/main_test.go",
+    "docs/release-readiness.md", "docs/validation.md", "docs/benchmarks.md",
+    "docs/roadmap/v0.2.0.md", "docs/roadmap/v0.2.0-acceptance.md", "examples/correlation/main_test.go",
+    "call_info_test.go", "call_info_internal_test.go", "docs/call-identity.md",
+    "sigtran/forward_sm_test.go", "docs/forward-sm.md", "docs/usage.md",
+    "codec/inspection.go", "codec/inspection_test.go", "diagnostics.go", "diagnostics_test.go",
+    "diagnostics_internal_test.go", "docs/diagnostics.md",
+    "sigtran_link_linux.go", "sigtran_lifecycle_linux.go", "sigtran_endpoint_linux.go",
+    "sigtran_link_linux_test.go", "sigtran_endpoint_linux_test.go", "sigtran_process_linux_test.go",
+    "sigtran_example_linux_test.go", "sigtran_matrix_linux_test.go", "sigtran_exchange_linux_test.go",
+    "sigtran_fault_linux_test.go", "sigtran_retirement_linux_test.go",
+    "sigtran_native_fault_linux_test.go", "sigtran_topology_linux_test.go",
+    "docs/sigtran-endpoint.md",
     "node.go", "codec/procedure.go", "handler_test.go", "runtime_test.go", "sigtran_linux.go",
     *(f"examples/{name}/main.go" for name in EXAMPLES),
 }
@@ -95,6 +110,13 @@ def inventory(worktree, revision=None):
     return snapshot
 
 
+def inventory_digest(snapshot):
+    digest = hashlib.sha256()
+    for name, data in sorted(snapshot.items()):
+        digest.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
+    return digest.hexdigest()
+
+
 def package(proxy, snapshot):
     target = proxy / MODULE / "@v"
     target.mkdir(parents=True)
@@ -102,12 +124,9 @@ def package(proxy, snapshot):
     info = {"Version": VERSION, "Time": "2000-01-01T00:00:00Z"}
     (target / f"{VERSION}.info").write_text(json.dumps(info))
     (target / f"{VERSION}.mod").write_bytes(snapshot["go.mod"])
-    digest = hashlib.sha256()
     with zipfile.ZipFile(target / f"{VERSION}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         for name, data in sorted(snapshot.items()):
-            digest.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
             archive.writestr(f"{MODULE}@{VERSION}/{name}", data)
-    print(f"Local candidate: {len(snapshot)} files, inventory SHA-256 {digest.hexdigest()}", flush=True)
 
 
 def verify_download(source, snapshot):
@@ -128,7 +147,43 @@ def release_version(revision):
     return RELEASE
 
 
+def previous_release(snapshot):
+    try:
+        released = dict(committed(BASELINE))
+    except subprocess.CalledProcessError as error:
+        raise SystemExit(f"Need v0.1.0 commit {BASELINE} in local history for compatibility checks") from error
+    if released[BASELINE_API] != snapshot[BASELINE_API]:
+        raise SystemExit("The v0.1.0 API inventory differs from the release")
+    return released
+
+
+def write_clients(directory, snapshot):
+    """Install unmodified external tests, fixtures and examples, never library code."""
+    packages = {".": "mapkit", "codec": "codec", "sms": "sms", "sigtran": "sigtran"}
+    tests = 0
+    for name, data in snapshot.items():
+        path = Path(name)
+        package_name = packages.get(str(path.parent))
+        external = package_name and name.endswith("_test.go") and (
+            f"package {package_name}_test".encode() in data.splitlines())
+        example = name.startswith("examples/") and name.endswith(".go")
+        fixture = str(path.parent) in {"codec/testdata", "sigtran/testdata"} and path.suffix == ".hex"
+        if external:
+            tests += 1
+        elif not (example or fixture):
+            continue
+        target = directory / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    if not tests:
+        raise SystemExit("Missing external client tests")
+    print(f"Installed {tests} external test files in {directory.name}", flush=True)
+
+
 def consume(tmp, snapshot, revision=None, release=False):
+    released = previous_release(snapshot)
+    label = "Public candidate" if revision else "Local candidate"
+    print(f"{label}: {len(snapshot)} files, inventory SHA-256 {inventory_digest(snapshot)}", flush=True)
     env = dict(os.environ, GOWORK="off", GOTOOLCHAIN="local", GOFLAGS="",
                GOMODCACHE=str(tmp / "cache"), GONOPROXY="none", MAPKIT_SCTP_LOOPBACK="0")
     if revision:
@@ -167,23 +222,24 @@ def consume(tmp, snapshot, revision=None, release=False):
         raise SystemExit("Unexpected mapkit selection")
     source = Path(selected["Dir"])
     verify_download(source, snapshot)
-    # Copy only consumer-owned programs and black-box API tests. Library
-    # imports must resolve through the downloaded module.
-    shutil.copytree(source / "examples", demo / "examples")
-    for test in source.glob("*_test.go"):
-        if "\npackage mapkit_test\n" in test.read_text():
-            shutil.copyfile(test, demo / test.name)
+    # Both sets of clients import exactly the same downloaded version.
+    write_clients(demo, snapshot)
+    write_clients(demo / "v010", released)
     go("mod", "tidy")
     go("mod", "verify")
     selected = json.loads(go("list", "-m", "-json", MODULE, capture=True))
     if selected["Version"] != version or "Replace" in selected:
         raise SystemExit("Module selection changed after tidy")
     go("test", "-mod=readonly", "-race", "-count=1", "-timeout=90s", "./...")
+    # Compile both tagged examples and run all socket-free tagged contracts.
+    go("test", "-mod=readonly", "-race", "-tags", "mapkit_sctp", "-count=1",
+       "-skip=^TestSIGTRANLoopback", "-timeout=90s", "./...")
     for example in sorted((demo / "examples").iterdir()):
         if (example / "main.go").is_file():
             go("run", "-mod=readonly", "-race", f"./examples/{example.name}")
-    go("build", "-mod=readonly", "-race", "-tags", "mapkit_sctp", "-o", str(tmp / "loopback"),
-       "./examples/loopback")
+    for name in ("examples", "v010/examples"):
+        go("build", "-mod=readonly", "-race", "-tags", "mapkit_sctp", "-o", str(tmp / "loopback"),
+           f"./{name}/loopback")
     go("list", "-m", MODULE)
 
 
