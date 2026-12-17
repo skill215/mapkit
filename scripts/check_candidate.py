@@ -1,0 +1,190 @@
+# SPDX-AI-Disclosure: ai-generated
+# SPDX-AI-Model: GPT-6
+# SPDX-AI-Provider: OpenAI
+# SPDX-AI-Scope: Commit-bound inventory, worktree preview and local or public Go consumer verification.
+# SPDX-AI-Date: 2026-12-17
+
+"""Verify a local candidate or fetch the public HEAD revision. Nothing is published."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+MODULE = "github.com/skill215/mapkit"
+VERSION = "v0.0.0-localtest"
+ROOT = Path(__file__).resolve().parents[1]
+EXAMPLES = ("alert", "failures", "forward", "hss", "ready", "report", "routing", "sigtran", "sms", "srism")
+REQUIRED = {
+    "go.mod", "go.sum", ".go-version", "LICENSE", "README.md", "AI_DISCLOSURE.md",
+    "CHANGELOG.md", ".github/workflows/ci.yml", ".gitignore", "scripts/check_candidate.py",
+    "scripts/test_check_candidate.py", "examples/loopback/main_linux.go",
+    "docs/api-v0.1.0.md", "internal/apicheck/main.go", "internal/apicheck/main_test.go",
+    "node.go", "codec/procedure.go", "handler_test.go", "runtime_test.go", "sigtran_linux.go",
+    *(f"examples/{name}/main.go" for name in EXAMPLES),
+}
+
+
+def output(*cmd):
+    return subprocess.check_output(cmd, cwd=ROOT, text=True).strip("\n")
+
+
+def preview():
+    files = output("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    for name in sorted(set(files.rstrip("\0").split("\0"))):
+        path = ROOT / name
+        if path.is_symlink() or not path.is_file() or path.resolve() != path:
+            raise SystemExit(f"Expected a regular source file: {name!r}")
+        yield name, path.read_bytes()
+
+
+def clean_revision():
+    if output("git", "status", "--porcelain", "--untracked-files=all"):
+        raise SystemExit("Use a clean checkout or select --worktree for a local preview.")
+    # Resolve HEAD once. Never reopen checkout files after the clean check.
+    git = ("git", "--no-replace-objects")
+    revision = output(*git, "rev-parse", "--verify", "HEAD^{commit}")
+    print(f"Source commit: {revision}", flush=True)
+    return revision
+
+
+def committed(revision):
+    git = ("git", "--no-replace-objects")
+    tree = output(*git, "ls-tree", "-rz", "--full-tree", revision)
+    for entry in tree.split("\0")[:-1]:
+        meta, name = entry.split("\t", 1)
+        mode, kind, oid = meta.split()
+        if kind != "blob" or mode not in {"100644", "100755"}:
+            raise SystemExit(f"Expected a regular source file: {name!r}")
+        yield name, subprocess.check_output([*git, "cat-file", "blob", oid], cwd=ROOT)
+
+
+def inventory(worktree, revision=None):
+    snapshot = dict(preview() if worktree else committed(revision or clean_revision()))
+    if missing := REQUIRED.difference(snapshot):
+        raise SystemExit(f"Missing release inputs: {sorted(missing)}")
+    with tempfile.TemporaryDirectory() as directory:
+        modfile = Path(directory) / "go.mod"
+        modfile.write_bytes(snapshot["go.mod"])
+        mod = json.loads(output("go", "mod", "edit", "-json", str(modfile)))
+    if mod["Module"]["Path"] != MODULE or mod.get("Replace"):
+        raise SystemExit("Unexpected module path or replacement directive")
+    version = snapshot[".go-version"].decode().strip()
+    if mod["Go"] != version or output("go", "env", "GOVERSION") != "go" + version:
+        raise SystemExit("Use the toolchain pinned in .go-version and go.mod")
+    for name, data in snapshot.items():
+        path = ROOT / name
+        if name not in REQUIRED and path.suffix not in {".md", ".go", ".hex"}:
+            raise SystemExit(f"Review unexpected file: {name!r}")
+        if path.suffix == ".hex":
+            if path.parent not in {ROOT / "codec/testdata", ROOT / "sigtran/testdata"}:
+                raise SystemExit(f"Review unexpected fixture: {name!r}")
+            if not bytes.fromhex(data.decode("ascii")):
+                raise SystemExit(f"Empty fixture: {name}")
+        if path.suffix in {".go", ".md", ".py", ".yml"} and name != "AI_DISCLOSURE.md":
+            header = data.decode()[:512]
+            for field in ("Disclosure", "Model", "Provider", "Scope", "Date"):
+                if f"SPDX-AI-{field}:" not in header:
+                    raise SystemExit(f"Missing disclosure field {field} in {name}")
+    return snapshot
+
+
+def package(proxy, snapshot):
+    target = proxy / MODULE / "@v"
+    target.mkdir(parents=True)
+    (target / "list").write_text(VERSION + "\n")
+    info = {"Version": VERSION, "Time": "2000-01-01T00:00:00Z"}
+    (target / f"{VERSION}.info").write_text(json.dumps(info))
+    (target / f"{VERSION}.mod").write_bytes(snapshot["go.mod"])
+    digest = hashlib.sha256()
+    with zipfile.ZipFile(target / f"{VERSION}.zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in sorted(snapshot.items()):
+            digest.update(name.encode() + b"\0" + hashlib.sha256(data).digest())
+            archive.writestr(f"{MODULE}@{VERSION}/{name}", data)
+    print(f"Local candidate: {len(snapshot)} files, inventory SHA-256 {digest.hexdigest()}", flush=True)
+
+
+def verify_download(source, snapshot):
+    files = {p.relative_to(source).as_posix() for p in source.rglob("*") if p.is_file()}
+    if files != snapshot.keys():
+        raise SystemExit(f"Module file set differs: {sorted(files ^ snapshot.keys())}")
+    for name, data in snapshot.items():
+        if (source / name).read_bytes() != data:
+            raise SystemExit(f"Module contents differ: {name!r}")
+    print(f"Verified {len(files)} module files against the inventory.", flush=True)
+
+
+def consume(tmp, snapshot, revision=None):
+    env = dict(os.environ, GOWORK="off", GOTOOLCHAIN="local", GOFLAGS="",
+               GOMODCACHE=str(tmp / "cache"), GONOPROXY="none", MAPKIT_SCTP_LOOPBACK="0")
+    if revision:
+        env.update(GOPROXY="https://proxy.golang.org,direct", GOSUMDB="sum.golang.org",
+                   GONOSUMDB="none", GOVCS="github.com:git,*:off")
+    else:
+        # Only the synthetic version is exempt from the checksum database.
+        cached = Path(output("go", "env", "GOMODCACHE")) / "cache/download"
+        proxy = tmp / "proxy"
+        package(proxy, snapshot)
+        env.update(GOPROXY=f"{proxy.as_uri()},{cached.as_uri()}", GONOSUMDB=MODULE, GOVCS="*:off")
+    demo = tmp / "consumer"
+    demo.mkdir()
+
+    def go(*args, capture=False):
+        result = subprocess.run(["go", *args], cwd=demo, env=env, check=True,
+                                text=True, stdout=subprocess.PIPE if capture else None)
+        return result.stdout
+
+    go("mod", "init", "example.org/mapkit-consumer")
+    version = VERSION
+    if revision:
+        resolved = json.loads(go("list", "-m", "-json", f"{MODULE}@{revision}", capture=True))
+        version = resolved["Version"]
+        origin = resolved.get("Origin", {}).get("Hash")
+        if origin and origin != revision:
+            raise SystemExit("Resolved a different public commit")
+        print(f"Public revision {revision} resolved to {version}", flush=True)
+    go("mod", "edit", f"-require={MODULE}@{version}")
+    (demo / "go.sum").write_bytes(snapshot["go.sum"])
+    go("mod", "download", MODULE)
+    selected = json.loads(go("list", "-m", "-json", MODULE, capture=True))
+    if selected["Version"] != version or "Replace" in selected:
+        raise SystemExit("Unexpected mapkit selection")
+    source = Path(selected["Dir"])
+    verify_download(source, snapshot)
+    # Copy only consumer-owned programs and black-box API tests. Library
+    # imports must resolve through the downloaded module.
+    shutil.copytree(source / "examples", demo / "examples")
+    for test in source.glob("*_test.go"):
+        if "\npackage mapkit_test\n" in test.read_text():
+            shutil.copyfile(test, demo / test.name)
+    go("mod", "tidy")
+    go("mod", "verify")
+    go("test", "-mod=readonly", "-race", "-count=1", "-timeout=90s", "./...")
+    for example in sorted((demo / "examples").iterdir()):
+        if (example / "main.go").is_file():
+            go("run", "-mod=readonly", "-race", f"./examples/{example.name}")
+    go("build", "-mod=readonly", "-race", "-tags", "mapkit_sctp", "-o", str(tmp / "loopback"),
+       "./examples/loopback")
+    go("list", "-m", MODULE)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--worktree", action="store_true", help="include non-ignored untracked files")
+    mode.add_argument("--public", action="store_true", help="fetch clean HEAD by SHA from public Go services")
+    args = parser.parse_args()
+    os.environ.update(GOWORK="off", GOTOOLCHAIN="local")
+    revision = None if args.worktree else clean_revision()
+    snapshot = inventory(args.worktree, revision)
+    with tempfile.TemporaryDirectory(prefix="mapkit-check-") as directory:
+        consume(Path(directory), snapshot, revision if args.public else None)
+
+
+if __name__ == "__main__":
+    main()

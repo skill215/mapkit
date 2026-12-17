@@ -32,3 +32,12 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Private lab inputs and local artifacts
+/lab.local/
+/bin/
+*.pcap
+*.pcapng
+*.key
+.env.*
+!.env.example

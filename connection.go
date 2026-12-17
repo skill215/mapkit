@@ -1,0 +1,104 @@
+// SPDX-AI-Disclosure: ai-generated
+// SPDX-AI-Model: GPT-6
+// SPDX-AI-Provider: OpenAI
+// SPDX-AI-Scope: Local generation attachment, retirement and shutdown ownership.
+// SPDX-AI-Date: 2026-12-17
+
+package mapkit
+
+import (
+	"sync"
+	"sync/atomic"
+
+	"github.com/skill215/mapkit/internal/link"
+)
+
+// PeerCapabilities describes features known to be supported at both
+// ends of one link generation. The zero value uses baseline fields.
+type PeerCapabilities struct {
+	SMServingNodeLists bool // Release 19 ReportSM-DeliveryStatus additions.
+}
+
+var nextGeneration atomic.Uint64
+
+// TransportStats describes one peer generation. Counters describe local
+// submissions, not delivery. Partial is also counted by the End refusal.
+type TransportStats struct {
+	Generation   uint64 // Matches InboundInfo.Generation on this node.
+	Retired      bool   // The peer no longer accepts work.
+	DriverFailed bool   // A driver worker initiated retirement.
+	Oversized    uint64 // Frames over the transport payload limit.
+	QueueFull    uint64 // Frames refused by a full outgoing queue.
+	Partial      uint64 // Terminal Continues queued without their empty End.
+}
+
+// TransportStats returns a snapshot that remains available after Close.
+// Reconnecting creates a new peer with independent counters.
+func (p *Peer) TransportStats() TransportStats {
+	p.node.mu.Lock()
+	defer p.node.mu.Unlock()
+	return p.transport
+}
+
+// All protocol submissions, including caller Abort, pass through this
+// adapter with node.mu held. Public errors keep their existing identity.
+type peerSender struct {
+	link.Sender
+	stats *TransportStats
+}
+
+func (p *Peer) sender() peerSender { return peerSender{p.port, &p.transport} }
+
+func (s peerSender) Send(data []byte) error {
+	err := s.Sender.Send(data)
+	switch err {
+	case link.ErrFull:
+		s.stats.QueueFull++
+	case link.ErrOversized:
+		s.stats.Oversized++
+	}
+	return err
+}
+
+// A connection owns the workers for one generation. The memory adapter
+// shares it across two local peers. Other adapters need only one Node.
+type connection struct {
+	done    chan struct{}
+	workers sync.WaitGroup
+	close   func()
+}
+
+// Attach with the node locked, after checking admission. Register the
+// workers and close function before publishing the peer outside the lock.
+func (n *Node) attachLocked(port link.Sender, c *connection, caps PeerCapabilities) *Peer {
+	p := &Peer{node: n, port: port, conn: c, capabilities: caps}
+	p.transport.Generation = port.Remote().Generation
+	n.peers[p.ID()] = p
+	// The generation remains counted after removal until its workers exit.
+	n.links.Add(1)
+	return p
+}
+
+// retireLocked detaches just this local generation. It must never wait
+// for workers, call into a driver or acquire another node's lock.
+func (p *Peer) retireLocked() {
+	n := p.node
+	if n.peers[p.ID()] != p {
+		return
+	}
+	delete(n.peers, p.ID())
+	p.transport.Retired = true
+	n.calls.Disconnect(p.port.Remote())
+	for key, in := range n.active {
+		if key.peer == p {
+			in.finishLocked(ErrTransport)
+		}
+	}
+}
+
+// Close retires this generation and waits for its link workers to exit.
+// A memory connection retires both ends together. Repeated calls and
+// closing an old handle after a reconnect are safe.
+func (p *Peer) Close() {
+	p.conn.close()
+}

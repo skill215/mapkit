@@ -1,0 +1,120 @@
+---
+disclosure-default: ai-generated
+models-used:
+  - GPT-6
+providers:
+  - OpenAI
+scope: |
+  Project-authored protocol and runtime code, tests, synthetic vectors,
+  examples, module selection, documentation and CI workflow.
+last-updated: 2026-12-17
+---
+
+# AI disclosure
+
+OpenAI Codex (GPT-6) prepared the initial implementation under maintainer
+direction. The architecture and scope reflect the maintainer's requirements.
+The direct SRI-SM adapter, synthetic vectors, transaction and memory code
+originated in the maintainer's Apache-2.0 mapsim working tree. The mapkit
+checkout contains the adapted sources, its own module metadata and tests.
+It builds independently of that working tree.
+
+Codex (GPT-6) also prepared the K0/K1 review, K2.1 dialogue handling,
+adapter changes, tests, six additional synthetic vectors and updated
+documentation under maintainer direction. The new vectors reuse the
+original synthetic components and were assembled separately from the
+serializer.
+
+K2.2 adds Codex-assisted upstream review, typed failures, control and
+handler changes, eight synthetic vectors, tests, an application example
+and English integration notes. The same model and provider apply.
+
+K2.3 adds a Codex-assisted standards and upstream review, optional
+fields, extension diagnostics, per-invoke capability checks, four
+separately assembled synthetic vectors, a routing example, tests and
+documentation. The same model and provider apply.
+
+Codex (GPT-6, OpenAI) also prepared the HSS and IP-SM-GW example,
+its synthetic scenario, tests and procedure documentation.
+
+The public library review, benchmark workloads, Go package examples,
+README and CI additions were prepared with the same model and provider.
+The benchmark tables summarize local Go tool output.
+
+The same model and provider prepared the K3.1 SMS and MAP relay
+adapters, transaction profile binding, synthetic vectors, tests,
+benchmarks, offline example, CI changes and documentation.
+
+Codex (GPT-6, OpenAI) prepared the K3.2 ForwardSM adapter, shared
+runtime changes, six synthetic fixtures, tests, benchmarks, bidirectional
+example, CI changes and documentation. Measurements use local Go output.
+
+Codex (GPT-6, OpenAI) prepared the K3.3 AlertServiceCentre adapter,
+shared response and runtime updates, relay error correction, six synthetic
+hex fixtures, tests, HLR example, benchmark workloads, CI changes and
+documentation. The reported medians use local Go benchmark output.
+
+Codex (GPT-6, OpenAI) prepared the K3.4 delivery report adapters and
+runtime, Gateway refusal correlation, MT error flag correction, twelve
+synthetic hex fixtures, API tests, example, benchmark workloads, CI
+updates and documentation. Benchmark medians use local Go output.
+
+Codex (GPT-6, OpenAI) prepared the K3.5 ReadyForSM adapters, shared
+SMS error handling, runtime changes, twelve synthetic hex fixtures,
+tests, benchmarks, example, CI updates and documentation. The benchmark
+medians come from local Go measurements.
+
+Codex (GPT-6, OpenAI) prepared the K4 transport source review, test
+plan and related roadmap, handoff and validation notes. This review
+adds no network test evidence.
+
+Codex (GPT-6, OpenAI) prepared the K4.1 local peer lifecycle, internal
+transport contract, memory adapter changes, socket-free tests, benchmark,
+CI checks and documentation. Measurements use local Go benchmark output.
+
+Codex (GPT-6, OpenAI) prepared the K4.2 offline SCCP and M3UA adapters,
+dependency selection, eight synthetic hex fixtures, tests, benchmarks,
+example, CI updates and documentation. The outer wire vectors were
+assembled separately from the Go adapters around existing synthetic TCAP
+frames. Measurements use local Go benchmark output.
+
+Codex (GPT-6, OpenAI) prepared the K4.3 Linux loopback driver, transport
+admission changes, dependency pins, synthetic tests, benchmark, consumer
+example, CI checks and documentation. Kernel test evidence comes from
+a disposable local guest with only a loopback interface.
+
+Codex (GPT-6, OpenAI) prepared the K4.4 bidirectional procedure tests,
+synthetic requests and replies, resource checks, CI update and validation
+notes. The memory and kernel runs use the same fixtures. The Linux runs
+use two local mapkit nodes in an isolated guest.
+
+Codex (GPT-6, OpenAI) prepared the K5 mixed load and exhaustion tests,
+local candidate and consumer checks, workflow changes, upgrade notes
+and release evidence. Measurements come from local runs with synthetic
+requests on memory links and a loopback-only guest.
+
+Codex (GPT-6, OpenAI) prepared the K5.1 worker lifetime changes,
+commit-based candidate verification, transport diagnostics, procedure
+bindings, regression tests, contention benchmarks, CI changes and
+documentation. Evidence comes from local test runs, disposable Git
+fixtures and a loopback-only Linux guest.
+
+Codex (GPT-6, OpenAI) prepared the v0.1.0 source candidate checks,
+the Go declaration inventory generator, public module verification,
+tests, workflow and documentation. The generated API baseline reflects
+the public packages compiled with the pinned Go version.
+
+The default covers the hex fixtures. Go sources and tests carry
+file-level `SPDX-AI-*` declarations, following the conventions of
+[smppkit](https://github.com/skill215/smppkit/blob/main/AI_DISCLOSURE.md)
+and [diameterkit](https://github.com/skill215/diameterkit/blob/main/AI_DISCLOSURE.md).
+The initial hosting scaffold, standard license text, upstream modules,
+Go checksums and raw tool output are excluded. Preserve earlier
+declarations and identify contributors accurately when revising files.
+
+Code and tests share authorship. The fixtures were constructed separately
+from the encoder. [Validation](docs/validation.md) records the actual
+checks. No independent human audit or peer certification is asserted.
+These disclosures are voluntary provenance metadata. The
+[Apache-2.0 license](LICENSE) applies independently. No AI service runs
+as part of the library.

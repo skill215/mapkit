@@ -1,0 +1,158 @@
+<!--
+SPDX-AI-Disclosure: ai-generated
+SPDX-AI-Model: GPT-6
+SPDX-AI-Provider: OpenAI
+SPDX-AI-Scope: MT and MO relay v3 wire contracts, public API, upstream review and application boundary.
+SPDX-AI-Date: 2026-12-16
+-->
+
+# MT-ForwardSM and MO-ForwardSM
+
+Run `go run ./examples/forward` to exercise [two nodes](../examples/forward/main.go)
+in both directions. The first operation delivers a short text and receives
+a successful response after Continue. The second submits binary data and
+receives a simulated service centre congestion error. All values are synthetic.
+
+## Choose the operation
+
+| | Mobile terminated | Mobile originated |
+| --- | --- | --- |
+| MAP local code | 44 | 46 |
+| Application context | shortMsgMT-RelayContext-v3 | shortMsgMO-RelayContext-v3 |
+| Context OID | `0.4.0.0.1.0.25.3` | `0.4.0.0.1.0.21.3` |
+| Input | `MTForwardSMRequest` | `MOForwardSMRequest` |
+| SM-RP-DA | IMSI or LMSI | Service centre |
+| SM-RP-OA | Service centre | MSISDN |
+| TPDU | `sms.MT` DELIVER | `sms.MO` SUBMIT |
+| Wait for a reply | `peer.MTForwardSM` | `peer.MOForwardSM` |
+| One buffered outcome | `peer.SubmitMTForwardSM` | `peer.SubmitMOForwardSM` |
+| Explicit Abort control | `peer.StartMTForwardSM` | `peer.StartMOForwardSM` |
+| Receive handle | `*mapkit.MTForwardSMInbound` | `*mapkit.MOForwardSMInbound` |
+| Serve callback | `OnMTForwardSM` | `OnMOForwardSM` |
+
+Build a [TPDU](sms.md) using `EncodeText` or `EncodeBinary`. For existing
+wire data, use `sms.Parse` with the direction from the table. Assign one
+validated TPDU to the request's `TPDU` field. Its original octets become
+SM-RP-UI. Received `Request()` values can be copied safely. Inspect the
+payload with `TPDU.Decode()` or obtain independent bytes with `TPDU.Bytes()`.
+
+Each operation uses a fresh TC-Begin and a single Invoke. A multipart
+SMS still requires one transfer per TPDU. The caller chooses the order,
+addressing, references and whether to try another delivery. The adapter
+preserves the MAP MoreMessagesToSend indicator separately from TP-MMS.
+It does not send subsequent Invokes on an established dialogue. Neither
+NULL address is accepted for this first-transfer profile.
+
+## Request rules
+
+- **MT** uses IMSI in SM-RP-DA by default. For an LMSI, also supply
+  `DestinationIMSI`. The adapter encodes that IMSI in MAP-OPEN's
+  destination reference using international land-mobile addressing.
+  This profile requires the reference for LMSI and rejects it for IMSI.
+  The application selects an appropriate MSC and must avoid sending LMSI
+  to an SGSN. Additional MAP-OPEN information is outside this subset.
+- **MT options** include a 30–600 second delivery timer, delivery start
+  time, SMS-over-IP-only indicator, maximum retransmission time and
+  SMS-GMSC ISDN and Diameter addresses. Time fields are unsigned
+  four-octet MAP Time values in network byte order. An offered maximum
+  requires the SMS-GMSC ISDN address. Supply the Diameter address when
+  available. A correlation ID carries both SIP URIs, with the HLR ID
+  occupying the IMSI arm of SM-RP-DA instead of the correlation field.
+- **MO** uses the originating IMSI on send. The ASN.1 field is optional.
+  A received omission remains visible as an empty string. Supply an IMSI
+  before constructing a new request. The MSISDN-less IMS case still
+  uses the MSISDN arm with a value supplied by the application.
+  For this case provide both SIP URIs and the destination HLR ID in
+  `CorrelationID` together with an unsuccessful `DeliveryOutcome`.
+  The adapter accepts the two fields as a pair. Present zero means
+  memory capacity exceeded. The other accepted outcome is absent subscriber.
+- **Extensions** follow the [existing receive policy](srism-fields.md).
+  Well-formed unknown trailing additions set `Extensions.Ignored`.
+  Fresh encoding rejects incomplete values. The TCAP frame budget remains
+  4096 octets. The library does not interpret SIP URI content, determine
+  the recipient's network role or make retry decisions.
+
+## Replies and errors
+
+Both operations return `ForwardSMReply`. Type-switch on the received
+value. A success or a MAP ReturnError leaves the Go error nil. Local
+failures, Abort, refusal and Reject use the Go error channel. On async
+calls read `ForwardSMOutcome.Reply` and `ForwardSMOutcome.Err`.
+
+| Responder value | TCAP encoding |
+| --- | --- |
+| `ForwardSMResult{}` | ReturnResultLast with only the Invoke ID |
+| `ForwardSMResult{Parameter: Some(ForwardSMResultParam{})}` | Operation code and an empty result SEQUENCE |
+| `ForwardSMResultParam{SMRPUI: ui}` inside a present result | Optional acknowledgement octets supplied with `NewSMRPUI` |
+| `ForwardSMError{Code: SystemFailure}` | ReturnError without an optional parameter |
+| `ForwardSMError{Code: SMDeliveryFailure, Parameter: SMDeliveryFailureParam{Cause: EquipmentProtocolError}}` | ReturnError with a mandatory cause |
+
+A bare successful component is distinct from a TC-End with no component.
+The latter produces `ErrMissingReply` for an outstanding invoke. Result
+SM-RP-UI and diagnostic data are opaque. The DELIVER/SUBMIT decoder
+does not attempt to interpret report TPDUs.
+
+| Error | Code | Permitted | Parameter when present |
+| --- | ---: | --- | --- |
+| UnidentifiedSubscriber | 5 | MT | ForwardSMErrorParam |
+| AbsentSubscriberSM | 6 | MT | AbsentSubscriberSMParam |
+| IllegalSubscriber | 9 | MT | ForwardSMErrorParam |
+| IllegalEquipment | 12 | MT | ForwardSMErrorParam |
+| FacilityNotSupported | 21 | Both | ForwardSMErrorParam |
+| SubscriberBusyForMTSMS | 31 | MT | ForwardSMErrorParam |
+| SMDeliveryFailure | 32 | Both | SMDeliveryFailureParam, mandatory |
+| SystemFailure | 34 | Both | SystemFailureParam |
+| DataMissing | 35 | MT | ForwardSMErrorParam |
+| UnexpectedDataValue | 36 | Both | ForwardSMErrorParam |
+
+The SM delivery failure cause set is 0, 1 or 2 for MT and 1, 3, 4, 5
+or 6 for MO. If present, the v3 system failure parameter must use the
+extensible SEQUENCE. Set `SystemFailureParam.Extensible` to true even
+for an empty SEQUENCE. A simple NetworkResource is reserved for
+pre-v3 contexts such as [Alert v2](alert-service-centre.md), as specified
+in [TS 29.002 §17.7.7](https://www.etsi.org/deliver/etsi_ts/129000_129099/129002/19.01.00_60/ts_129002v190100p.pdf#page=457).
+GPRS connection suspended belongs to subscriber busy. Only MO permits
+the unexpected subscriber flag in unexpected data. MT has the separate
+unidentifiedSubscriber error under [§17.7.7](https://www.etsi.org/deliver/etsi_ts/129000_129099/129002/19.01.00_60/ts_129002v190100p.pdf#page=458).
+Location-service
+facility flags are receive-only omissions.
+
+An MT absent-subscriber reply may request a retransmission time only
+when the caller offered a maximum, and cannot exceed that maximum.
+The runtime checks this rule on both ends. Offline tools must pass
+the original offer to `ForwardSMError.CheckRetransmission`. Router-specific
+alert identifiers and subsequent scheduling remain application inputs.
+
+## Dispatch and lifecycle
+
+Use `Receive` for application-managed scheduling or register callbacks
+in `Handlers`. All operations share capacity, a FIFO queue and a TID
+allocator. Register the same set on competing workers. At least one
+callback is required. A known operation with no callback receives
+Invoke Reject code 1 and the worker continues after a successful write.
+Use `Ignore` explicitly for silence.
+
+A responder can `Continue` once and decide later, or use
+`RespondInContinue` for a terminal component followed by a bare End.
+Invalid arguments leave the handle available until the original deadline.
+A relay refusal uses its original v3 context. Alternative versions are
+supported only for Gateway refusals. See [dialogue ownership](architecture.md#invoke-and-dialogue-lifetimes)
+and [failure handling](tcap-failures.md).
+
+## Standards and upstream review
+
+- [TS 29.002 V19.1.0 §12.2](https://www.etsi.org/deliver/etsi_ts/129000_129099/129002/19.01.00_60/ts_129002v190100p.pdf#page=243)
+  and [§12.9](https://www.etsi.org/deliver/etsi_ts/129000_129099/129002/19.01.00_60/ts_129002v190100p.pdf#page=255)
+  govern address choices, conditional fields and error causes. The
+  [MT_SM_GMSC procedure](https://www.etsi.org/deliver/etsi_ts/129000_129099/129002/19.01.00_60/ts_129002v190100p.pdf#page=814)
+  specifies the LMSI destination reference.
+- The [V17.3.0 operation definitions](https://www.etsi.org/deliver/etsi_ts/129000_129099/129002/17.03.00_60/ts_129002v170300p.pdf#page=370)
+  and [MAP-SM-DataTypes](https://www.etsi.org/deliver/etsi_ts/129000_129099/129002/17.03.00_60/ts_129002v170300p.pdf#page=452)
+  supply the common wire baseline. The [six synthetic vectors](validation.md#forwardsm-checks)
+  cover a subset, without an external peer.
+- The pinned [gomaja adapters](../go.mod) supply generated arguments,
+  results, errors, MAP-OPEN, context OIDs, codes and TPDU handling.
+  TCAP represents an absent result by a nil result part. If the result
+  part is present it requires an operation code and encoded parameter.
+  The library supplies cross-field validation and transaction correlation.
+  No fork or generated type is required in application code.
