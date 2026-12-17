@@ -104,6 +104,11 @@ the Go declaration inventory generator, public module verification,
 tests, workflow and documentation. The generated API baseline reflects
 the public packages compiled with the pinned Go version.
 
+The same model and provider prepared the v0.1.0 installation guide,
+release notes, tag verification, publication workflow and regression
+test for a mismatched checkout. Runtime code and dependency selections
+are unchanged from the candidate.
+
 The default covers the hex fixtures. Go sources and tests carry
 file-level `SPDX-AI-*` declarations, following the conventions of
 [smppkit](https://github.com/skill215/smppkit/blob/main/AI_DISCLOSURE.md)

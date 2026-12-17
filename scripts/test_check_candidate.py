@@ -119,6 +119,15 @@ class CandidateTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "file set differs"):
             candidate.verify_download(source, snapshot)
 
+    def test_release_tag_must_match_clean_head(self):
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "tag", "--no-sign", "-a", candidate.RELEASE, "-m", "Synthetic release")
+        self.assertEqual(candidate.release_version(candidate.clean_revision()), candidate.RELEASE)
+        (self.repo / "README.md").write_text("different revision")
+        self.commit()
+        with self.assertRaisesRegex(SystemExit, "does not identify"):
+            candidate.release_version(candidate.clean_revision())
+
 
 if __name__ == "__main__":
     unittest.main()

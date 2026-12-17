@@ -13,7 +13,7 @@ and offline protocol tools. Encode a TCAP frame, query a peer, or handle
 a request with a typed callback. Your application owns subscriber data,
 business rules and route selection.
 
-**Development preview** · [Go 1.27.5](.go-version) · [Apache-2.0](LICENSE) · [AI disclosure](AI_DISCLOSURE.md)
+**v0.1.0** · [Go 1.27.5](.go-version) · [Apache-2.0](LICENSE) · [AI disclosure](AI_DISCLOSURE.md)
 
 The current implementation supports **SendRoutingInfoForSM (SRI-SM)**,
 **MT-ForwardSM**, **MO-ForwardSM**, **AlertServiceCentre**,
@@ -26,7 +26,7 @@ The [offline SIGTRAN package](docs/sigtran.md) wraps TCAP bytes in
 SCCP unitdata and M3UA DATA and separates returned messages from requests.
 An [optional Linux loopback](#try-sri-sm-over-linux-loopback) exercises
 all six procedures between two local nodes over kernel SCTP.
-This is a source candidate for v0.1.0. See the [public API baseline](docs/api-v0.1.0.md),
+See the [public API baseline](docs/api-v0.1.0.md),
 [release gates](docs/release-readiness.md) and [validation matrix](docs/validation.md).
 
 | Available in this tree | Outside the current implementation |
@@ -45,14 +45,12 @@ only with the `mapkit_sctp` build tag.
 
 ## Quick start
 
-Use a checkout containing `go.mod` and the Go version in
-[.go-version](.go-version). Run these commands from the repository root.
-The first download needs access to the pinned modules or a populated cache.
+From an existing Go module with Go 1.27.5, install the library and run
+the SRI-SM example. It connects a caller and a responder in memory.
 
 ```sh
-export GOWORK=off GOTOOLCHAIN=local
-go mod download
-go run ./examples/srism
+go get github.com/skill215/mapkit@v0.1.0
+go run github.com/skill215/mapkit/examples/srism
 ```
 
 ```text
@@ -60,7 +58,10 @@ SRI-SM result: IMSI and network node matched
 SRI-SM error: unknownSubscriber
 ```
 
-The default examples use synthetic data and run without a signaling network.
+To run the examples from a checkout, use the toolchain in
+[.go-version](.go-version), run `go mod download` from the repository
+root and use the paths below. All default examples use synthetic data
+and run without a signaling network.
 
 | Run with `go run` | What it demonstrates |
 | --- | --- |
@@ -83,27 +84,19 @@ Import `github.com/skill215/mapkit/codec` for standalone BER tools and
 Use `github.com/skill215/mapkit/sigtran` for the offline SCCP and M3UA codecs.
 The public API hides generated ASN.1 types.
 
-To try the development tree from a separate module, start in the mapkit
-root. This creates a temporary consumer with a local replacement. The
-placeholder version applies only to that consumer.
+To try the following program in a fresh module, save it as `main.go`
+and run these commands in the same directory.
 
 ```sh
 export GOWORK=off GOTOOLCHAIN=local
-src=$(pwd)
-demo=$(mktemp -d)
-cp "$src/examples/srism/main.go" "$demo/main.go"
-cd "$demo"
 go mod init example.org/mapkit-demo
-go mod edit -require=github.com/skill215/mapkit@v0.0.0
-go mod edit -replace=github.com/skill215/mapkit="$src"
+go get github.com/skill215/mapkit@v0.1.0
 go mod tidy
 go run -mod=readonly .
-cd "$src"
 ```
 
 Use keyed struct literals. The API can change during v0 development.
-Review the [changelog](CHANGELOG.md) when updating. Once a tag is
-published, use the published version in place of the local replacement.
+Review the [changelog](CHANGELOG.md) when updating.
 
 ## Send and answer one request
 

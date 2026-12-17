@@ -2,13 +2,22 @@
 SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
-SPDX-AI-Scope: Unreleased module and protocol library changes.
+SPDX-AI-Scope: Initial public module release and protocol library changes.
 SPDX-AI-Date: 2026-12-17
 -->
 
 # Changelog
 
-## Unreleased
+## v0.1.0 · 2026-12-17
+
+The first release supports six MAP SMS procedures in both roles. Install
+with `go get github.com/skill215/mapkit@v0.1.0` using Go 1.27.5.
+The [API inventory](docs/api-v0.1.0.md) and [validation matrix](docs/validation.md)
+document the supported profiles. Each dialogue carries one Invoke.
+Linux SIGTRAN is an optional loopback profile. Independent peer
+interoperability remains unverified.
+
+### Foundation
 
 - Established the independent Go 1.27.5 module and CI checks.
 - Adapted the direct Gateway v3 SRI-SM codec, three synthetic BER

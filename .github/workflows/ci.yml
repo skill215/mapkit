@@ -1,7 +1,7 @@
 # SPDX-AI-Disclosure: ai-generated
 # SPDX-AI-Model: GPT-6
 # SPDX-AI-Provider: OpenAI
-# SPDX-AI-Scope: Go candidate, consumer, load, race, benchmark and fuzz checks.
+# SPDX-AI-Scope: Go acceptance, consumer checks and publication of the verified v0.1.0 tag.
 # SPDX-AI-Date: 2026-12-17
 
 name: Offline acceptance
@@ -21,6 +21,8 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    outputs:
+      release_commit: ${{ steps.release.outputs.commit }}
     timeout-minutes: 25
     env:
       GOWORK: "off"
@@ -89,3 +91,44 @@ jobs:
           go test -mod=readonly ./codec -run='^$' -fuzz=FuzzReadyForSM -fuzztime=100000x -parallel=2
           go test -mod=readonly ./sms -run='^$' -fuzz=FuzzTPDU -fuzztime=100000x -parallel=2
         timeout-minutes: 10
+      - name: Verify the published module against the tag
+        id: release
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0' && !github.event.deleted
+        run: |
+          python3 scripts/check_candidate.py --release
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  publish:
+    if: github.repository == 'skill215/mapkit' && github.event_name == 'push' && github.ref == 'refs/tags/v0.1.0' && github.event.created && !github.event.deleted
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the verified v0.1.0 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERIFIED_COMMIT: ${{ needs.test.outputs.release_commit }}
+        run: |
+          set -euo pipefail
+          test -n "$VERIFIED_COMMIT"
+          for ref in main v0.1.0; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)" = "$VERIFIED_COMMIT"
+          done
+          gh release create v0.1.0 --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "mapkit v0.1.0" --notes-file - <<'NOTES'
+          The first Apache-2.0 release of mapkit provides typed GSM MAP clients and responders for Go 1.27.5.
+
+          ```sh
+          go get github.com/skill215/mapkit@v0.1.0
+          ```
+
+          - SendRoutingInfoForSM, MT-ForwardSM, MO-ForwardSM, AlertServiceCentre, ReportSM-DeliveryStatus and ReadyForSM.
+          - Synchronous and asynchronous calls, typed handlers and single-invoke TCAP dialogues.
+          - Offline MAP, SMS TPDU, SCCP and M3UA codecs, bounded memory links and optional Linux SIGTRAN loopback.
+
+          Linux loopback tests use two mapkit endpoints. Independent network interoperability and transparent gateway forwarding remain unverified.
+
+          [Quick start](https://github.com/skill215/mapkit/tree/v0.1.0#quick-start) · [Changelog](https://github.com/skill215/mapkit/blob/v0.1.0/CHANGELOG.md) · [Validation](https://github.com/skill215/mapkit/blob/v0.1.0/docs/validation.md)
+          NOTES

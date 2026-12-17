@@ -4,7 +4,7 @@
 # SPDX-AI-Scope: Commit-bound inventory, worktree preview and local or public Go consumer verification.
 # SPDX-AI-Date: 2026-12-17
 
-"""Verify a local candidate or fetch the public HEAD revision. Nothing is published."""
+"""Verify a local candidate, public HEAD revision or release tag. Nothing is published."""
 
 import argparse
 import hashlib
@@ -18,6 +18,7 @@ import zipfile
 
 MODULE = "github.com/skill215/mapkit"
 VERSION = "v0.0.0-localtest"
+RELEASE = "v0.1.0"
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ("alert", "failures", "forward", "hss", "ready", "report", "routing", "sigtran", "sms", "srism")
 REQUIRED = {
@@ -119,7 +120,15 @@ def verify_download(source, snapshot):
     print(f"Verified {len(files)} module files against the inventory.", flush=True)
 
 
-def consume(tmp, snapshot, revision=None):
+def release_version(revision):
+    commit = output("git", "--no-replace-objects", "rev-parse", "--verify",
+                    f"refs/tags/{RELEASE}^{{commit}}")
+    if commit != revision:
+        raise SystemExit(f"{RELEASE} does not identify the checked-out commit")
+    return RELEASE
+
+
+def consume(tmp, snapshot, revision=None, release=False):
     env = dict(os.environ, GOWORK="off", GOTOOLCHAIN="local", GOFLAGS="",
                GOMODCACHE=str(tmp / "cache"), GONOPROXY="none", MAPKIT_SCTP_LOOPBACK="0")
     if revision:
@@ -141,7 +150,9 @@ def consume(tmp, snapshot, revision=None):
 
     go("mod", "init", "example.org/mapkit-consumer")
     version = VERSION
-    if revision:
+    if release:
+        version = release_version(revision)
+    elif revision:
         resolved = json.loads(go("list", "-m", "-json", f"{MODULE}@{revision}", capture=True))
         version = resolved["Version"]
         origin = resolved.get("Origin", {}).get("Hash")
@@ -164,6 +175,9 @@ def consume(tmp, snapshot, revision=None):
             shutil.copyfile(test, demo / test.name)
     go("mod", "tidy")
     go("mod", "verify")
+    selected = json.loads(go("list", "-m", "-json", MODULE, capture=True))
+    if selected["Version"] != version or "Replace" in selected:
+        raise SystemExit("Module selection changed after tidy")
     go("test", "-mod=readonly", "-race", "-count=1", "-timeout=90s", "./...")
     for example in sorted((demo / "examples").iterdir()):
         if (example / "main.go").is_file():
@@ -178,12 +192,13 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--worktree", action="store_true", help="include non-ignored untracked files")
     mode.add_argument("--public", action="store_true", help="fetch clean HEAD by SHA from public Go services")
+    mode.add_argument("--release", action="store_true", help=f"verify the public {RELEASE} module against tagged HEAD")
     args = parser.parse_args()
     os.environ.update(GOWORK="off", GOTOOLCHAIN="local")
     revision = None if args.worktree else clean_revision()
     snapshot = inventory(args.worktree, revision)
     with tempfile.TemporaryDirectory(prefix="mapkit-check-") as directory:
-        consume(Path(directory), snapshot, revision if args.public else None)
+        consume(Path(directory), snapshot, revision if args.public or args.release else None, args.release)
 
 
 if __name__ == "__main__":

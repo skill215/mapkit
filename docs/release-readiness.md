@@ -8,14 +8,14 @@ SPDX-AI-Date: 2026-12-17
 
 # v0.1.0 release readiness
 
-**Decision on 2026-12-17 — qualify the source candidate before tagging.** The candidate
+**Scope of v0.1.0** — The library
 covers both roles of all six [planned procedures](roadmap/v0.1.0.md)
 in the [offline and memory profiles](validation.md#evidence-matrix),
 including [K3.5 ReadyForSM](ready-for-sm.md). The optional Linux
 [loopback matrix](validation.md#k44--procedure-matrix) covers each
-operation in both directions with success and MAP errors. The candidate
-includes the module, examples, tests, fixtures, documentation and
-workflow. The initial scaffold `e72689d` lacks the module.
+operation in both directions with success and MAP errors. The source
+distribution includes the module, examples, tests, fixtures, documentation
+and workflow.
 
 This review uses the project's declared scope. Go's [v0 versioning
 guidance](https://go.dev/doc/modules/version-numbers) allows an evolving
@@ -36,6 +36,13 @@ inventory digest together. Recheck after any change to the candidate.
 | Release | Separate authorization to publish | Recheck the chosen release commit after integration. Verify the exact version, documentation and install path after tagging. |
 
 ### Candidate inventory and API
+
+The [source candidate](https://github.com/skill215/mapkit/commit/d89047b23ad32ed90ed3292f32d63da8002eab1d)
+passed [hosted CI](https://github.com/skill215/mapkit/actions/runs/49965838857).
+The public module resolved to `v0.0.0-20261217030958-d89047b23ad3` and
+matched all 214 files. The candidate inventory SHA-256 was
+`8bc2ab7f84a38beada9d1a98c4c2455e5541456ae3a435155bc23b266db35826`.
+The merge and tag require their own checks.
 
 The initial candidate contains 214 files, including 120 Go sources and
 tests, 65 synthetic hex fixtures, 21 Markdown files, two Python scripts,
@@ -118,6 +125,28 @@ python3 scripts/check_candidate.py --public
 The command records the resolved version and checks for a replacement.
 The local file proxy and public fetch are distinct runs. Neither creates
 a tag, changes the default branch or publishes a release.
+
+## Tagged module and GitHub Release
+
+From a clean checkout with the local `v0.1.0` tag pointing to HEAD, run
+the following command with public network access.
+
+```sh
+GOWORK=off GOTOOLCHAIN=local python3 scripts/check_candidate.py --release
+```
+
+This mode requests the exact module version and checks the selected
+version again after `go mod tidy`. The file comparison, module verification,
+race tests and examples are the same as in the public revision check.
+
+The [workflow](../.github/workflows/ci.yml) runs this check on a
+`v0.1.0` tag push. Only a new tag in the upstream repository enables
+the separate publication job. The job has no checkout and runs no
+project code. It compares the tag and main with the tested commit,
+then uses [GitHub CLI](https://cli.github.com/manual/gh_release_create)
+with `--verify-tag` to publish the notes. A branch push, pull request
+or manual run cannot create the release. Investigate any failure before
+retrying the failed job. Preserve the published tag and its contents.
 
 ### K5.1 review outcome
 

@@ -651,11 +651,15 @@ semantics still require the runtime tests.
 
 The [candidate script](../scripts/check_candidate.py) compares the
 downloaded tree against the inventory before running consumer code.
-The [eight isolation tests](../scripts/test_check_candidate.py) include
-missing, modified and extra module files. Run the local consumer before
+The [nine isolation tests](../scripts/test_check_candidate.py) include
+missing, modified and extra module files and a tag that resolves to a
+different commit. Run the local consumer before
 pushing. Record the [public revision result](release-readiness.md#public-revision-check)
 and hosted workflow URL for each public SHA. Keep release-tag verification
-separate from branch verification.
+separate from branch verification. On the tagged checkout, follow the
+[tagged module check](release-readiness.md#tagged-module-and-github-release)
+and confirm the [quick start](../README.md#quick-start) in a new module
+without any replacement directive.
 
 ## Reproduce the checks
 
