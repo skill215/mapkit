@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Generation-scoped discard counters and local port observations.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 package mapkit
 
@@ -53,9 +53,11 @@ func (p *Peer) IngressStats() IngressStats {
 // A single drop updates the aggregate and exactly one bounded counter
 // under the same lock. Unmatched replies are owned by the dialogue table.
 func (n *Node) dropLocked(counter *uint64) {
-	if n.dropped < math.MaxUint64 {
-		n.dropped++
-	}
+	increment(&n.dropped)
+	increment(counter)
+}
+
+func increment(counter *uint64) {
 	if *counter < math.MaxUint64 {
 		*counter++
 	}

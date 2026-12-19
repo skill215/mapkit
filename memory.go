@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Generation-scoped, bidirectional in-memory connections and reader shutdown.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-18
 
 package mapkit
 
@@ -32,7 +32,17 @@ func ConnectMemory(a, b *Node, depth int) (*Peer, *Peer, error) {
 // ConnectMemoryWithCapabilities attaches two nodes with a fixed, shared
 // capability set. Application context versions do not negotiate releases.
 func ConnectMemoryWithCapabilities(a, b *Node, depth int, caps PeerCapabilities) (*Peer, *Peer, error) {
-	if a == nil || b == nil || a.cfg.ID == b.cfg.ID || depth < 1 || depth > 65536 {
+	return connectMemory(a, b, depth, caps, SRISMLegacy)
+}
+
+// ConnectMemoryWithSRISMProfile applies the same Gateway v3 reply policy
+// at both ends. Other capabilities retain their ConnectMemory defaults.
+func ConnectMemoryWithSRISMProfile(a, b *Node, depth int, profile SRISMProfile) (*Peer, *Peer, error) {
+	return connectMemory(a, b, depth, PeerCapabilities{}, profile)
+}
+
+func connectMemory(a, b *Node, depth int, caps PeerCapabilities, profile SRISMProfile) (*Peer, *Peer, error) {
+	if !profile.Valid() || a == nil || b == nil || a.cfg.ID == b.cfg.ID || depth < 1 || depth > 65536 {
 		return nil, nil, ErrConfig
 	}
 	unlock := lockPair(a, b)
@@ -54,6 +64,7 @@ func ConnectMemoryWithCapabilities(a, b *Node, depth int, caps PeerCapabilities)
 	c := &connection{done: make(chan struct{})}
 	l := a.attachLocked(left, c, caps)
 	r := b.attachLocked(right, c, caps)
+	l.srismProfile, r.srismProfile = profile, profile
 	c.close = sync.OnceFunc(func() {
 		unlock := lockPair(a, b)
 		close(c.done)

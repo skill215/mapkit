@@ -2,7 +2,7 @@
 # SPDX-AI-Model: GPT-6
 # SPDX-AI-Provider: OpenAI
 # SPDX-AI-Scope: Candidate isolation and archive tests in disposable Git repositories.
-# SPDX-AI-Date: 2026-12-17
+# SPDX-AI-Date: 2026-12-19
 
 """Exercise the release and preview modes without publishing a module."""
 
@@ -49,6 +49,22 @@ class CandidateTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "clean checkout"):
             candidate.inventory(False)
         self.assertIn(extra, candidate.inventory(True))
+
+    def test_external_test_binary_is_compile_only_and_exclusive(self):
+        target = self.root / "guest.test"
+
+        def compile_tests(*args):
+            self.assertEqual(args, ("test", "-mod=readonly", "-race", "-tags", "mapkit_sctp",
+                                    "-c", "-o", str(self.root / "consumer.test"), "."))
+            Path(args[-2]).write_bytes(b"test executable")
+
+        candidate.export_loopback(compile_tests, self.root, target)
+        self.assertEqual(target.read_bytes(), b"test executable")
+        self.assertEqual(target.stat().st_mode & 0o777, 0o700)
+        target.write_bytes(b"existing file")
+        with self.assertRaises(FileExistsError):
+            candidate.export_loopback(compile_tests, self.root, target)
+        self.assertEqual(target.read_bytes(), b"existing file")
 
     def test_tracked_changes(self):
         (self.repo / "README.md").write_text("changed")
@@ -121,19 +137,20 @@ class CandidateTest(unittest.TestCase):
 
     def test_released_clients_and_api_are_commit_bound(self):
         baseline = candidate.clean_revision()
-        with patch.object(candidate, "BASELINE", baseline):
-            self.assertNotEqual(candidate.RELEASE, "v0.1.0")
+        with patch.dict(candidate.BASELINES, dict.fromkeys(candidate.BASELINES, baseline)):
             sample = "examples/srism/main.go"
             with (self.repo / sample).open("ab") as source:
                 source.write(b"\n// Synthetic candidate edit.\n")
             self.commit()
             snapshot = candidate.inventory(False)
-            previous = candidate.previous_release(snapshot)
-            self.assertEqual(previous[sample], self.git("show", f"{baseline}:{sample}"))
-            self.assertNotEqual(previous[sample], snapshot[sample])
-            snapshot[candidate.BASELINE_API] = b"regenerated"
-            with self.assertRaisesRegex(SystemExit, "differs from the release"):
-                candidate.previous_release(snapshot)
+            for version in candidate.BASELINES:
+                with self.subTest(version=version):
+                    previous = candidate.previous_release(snapshot, version)
+                    self.assertEqual(previous[sample], self.git("show", f"{baseline}:{sample}"))
+                    self.assertNotEqual(previous[sample], snapshot[sample])
+                    snapshot[f"docs/api-{version}.md"] = b"regenerated"
+                    with self.assertRaisesRegex(SystemExit, "differs from the release"):
+                        candidate.previous_release(snapshot, version)
 
     def test_clients_exclude_library_code(self):
         demo = self.root / "client"
@@ -160,6 +177,18 @@ class CandidateTest(unittest.TestCase):
         self.assertEqual(digest({"a": b"a", "b": b"b"}), digest({"b": b"b", "a": b"a"}))
         self.assertNotEqual(digest({"a": b"a"}), digest({"b": b"a"}))
         self.assertNotEqual(digest({"a": b"a"}), digest({"a": b"b"}))
+
+    def test_publication_targets_the_reviewed_release(self):
+        version = candidate.RELEASE
+        self.assertNotIn(version, candidate.BASELINES)
+        workflow = (self.repo / ".github/workflows/ci.yml").read_text()
+        self.assertEqual(workflow.count(f"github.ref == 'refs/tags/{version}'"), 2)
+        self.assertIn(f"for ref in main {version}; do", workflow)
+        self.assertIn(f"gh release create {version} ", workflow)
+        self.assertIn(f"diff -u docs/api-{version}.md ", workflow)
+        for name in ("README.md", "CHANGELOG.md", ".github/workflows/ci.yml"):
+            with self.subTest(name=name):
+                self.assertIn(f"go get {candidate.MODULE}@{version}", (self.repo / name).read_text())
 
     def test_release_tag_must_match_clean_head(self):
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",

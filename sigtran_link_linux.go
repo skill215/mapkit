@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Public single-ended SIGTRAN configuration, reservations, observation and shutdown.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-19
 
 //go:build linux && mapkit_sctp
 
@@ -90,7 +90,6 @@ type SIGTRANLink struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	deadline  time.Time
-	limit     int
 	work      sync.WaitGroup
 	evidence  linkEvidence
 	published chan struct{}
@@ -98,32 +97,36 @@ type SIGTRANLink struct {
 	done      chan struct{}
 
 	// All transitions and admission share node.mu. Never wait for I/O here.
-	driver  endpointDriver
-	local   netip.AddrPort
-	status  SIGTRANLinkStatus
-	peer    *Peer
-	err     error
-	stopped bool
+	driver     endpointDriver
+	local      netip.AddrPort
+	status     SIGTRANLinkStatus
+	conn       *connection
+	ports      []bindingPort
+	rejected   uint64
+	rejections AssociationRejections
+	attributed bool
+	err        error
+	stopped    bool
 }
 
-func (cfg SIGTRANConfig) validate(id string) (int, error) {
+func (cfg SIGTRANConfig) validate(id string, scopes dataScopes) (inbound, outbound int, err error) {
 	if strings.TrimSpace(cfg.PeerID) == "" || cfg.PeerID == id ||
 		(cfg.Mode != SIGTRANDial && cfg.Mode != SIGTRANListen) ||
-		(cfg.Role != SIGTRANASP && cfg.Role != SIGTRANSGP) ||
 		cfg.Depth < 1 || cfg.Depth > 65536 || cfg.SetupTimeout <= 0 ||
 		(cfg.Mode == SIGTRANDial && cfg.Remote.Port() == 0) ||
-		!cfg.Inbound.Scope.RoutingContext.Present() || cfg.Inbound.Scope != cfg.Outbound.Scope {
-		return 0, ErrConfig
+		cfg.Inbound.Scope != scopes.inbound || cfg.Outbound.Scope != scopes.outbound {
+		return 0, 0, ErrConfig
 	}
 	for _, addr := range []netip.Addr{cfg.Local.Addr(), cfg.Remote.Addr()} {
 		if !addr.Is4() || !(addr.IsLoopback() || addr.IsGlobalUnicast() || addr.IsLinkLocalUnicast()) {
-			return 0, ErrConfig
+			return 0, 0, ErrConfig
 		}
 	}
-	if _, err := routeBudget(cfg.Inbound); err != nil {
-		return 0, err
+	if inbound, err = routeBudget(cfg.Inbound); err != nil {
+		return 0, 0, err
 	}
-	return routeBudget(cfg.Outbound)
+	outbound, err = routeBudget(cfg.Outbound)
+	return inbound, outbound, err
 }
 
 func routeBudget(r sigtran.Route) (int, error) {
@@ -146,10 +149,24 @@ func OpenSIGTRAN(ctx context.Context, n *Node, cfg SIGTRANConfig) (*SIGTRANLink,
 }
 
 func openSIGTRAN(ctx context.Context, n *Node, cfg SIGTRANConfig, factory endpointFactory) (*SIGTRANLink, error) {
+	if cfg.Role != SIGTRANASP && cfg.Role != SIGTRANSGP {
+		return nil, ErrConfig
+	}
+	return openEndpoint(ctx, n, cfg, ipspPolicy{}, nil, nil, factory)
+}
+
+func openEndpoint(ctx context.Context, n *Node, cfg SIGTRANConfig, policy ipspPolicy, bindings []BindingConfig, profiles map[string]SRISMProfile, factory endpointFactory) (*SIGTRANLink, error) {
 	if n == nil || ctx == nil {
 		return nil, ErrConfig
 	}
-	limit, err := cfg.validate(n.cfg.ID)
+	// Only association constructors supply public aliases. A legacy SIGTRANLink
+	// still uses the same route compiler without manufacturing attribution.
+	attributed := bindings != nil
+	if !attributed {
+		bindings = []BindingConfig{{ID: cfg.PeerID, LocalService: cfg.PeerID, RemotePeer: cfg.PeerID,
+			Inbound: cfg.Inbound, Outbound: cfg.Outbound, Depth: cfg.Depth, Capabilities: cfg.Capabilities}}
+	}
+	routes, err := compileBindings(n.cfg, cfg, policy.activationRC, bindings, profiles)
 	if err != nil {
 		return nil, err
 	}
@@ -161,17 +178,27 @@ func openSIGTRAN(ctx context.Context, n *Node, cfg SIGTRANConfig, factory endpoi
 	if n.stopped() {
 		return nil, ErrClosed
 	}
-	if n.aliasInUseLocked(cfg.PeerID) {
-		return nil, ErrConfig
+	for id := range routes.ids {
+		if n.aliasInUseLocked(id) {
+			return nil, ErrConfig
+		}
 	}
-	l := &SIGTRANLink{cfg: cfg, node: n, limit: limit, deadline: time.Now().Add(cfg.SetupTimeout),
+	l := &SIGTRANLink{cfg: cfg, node: n, attributed: attributed, deadline: time.Now().Add(cfg.SetupTimeout),
 		published: make(chan struct{}), stopping: make(chan struct{}), done: make(chan struct{}),
 		status: SIGTRANLinkStatus{BlockedBy: SIGTRANBlockedSCTP}}
+	l.evidence.policy = policy
+	l.evidence.routes = routes
+	if !routes.scopes.outbound.RoutingContext.Present() {
+		l.evidence.writeStalled = l.retireDriver
+	}
 	l.ctx, l.cancel = context.WithCancel(ctx)
 	if n.reservations == nil {
 		n.reservations = make(map[string]func())
 	}
-	n.reservations[cfg.PeerID] = func() { l.stopLocked(nil, SIGTRANClosed) }
+	stop := func() { l.stopLocked(nil, SIGTRANClosed) }
+	for id := range routes.ids {
+		n.reservations[id] = stop
+	}
 	n.links.Add(1)
 	go l.serve(factory)
 	return l, nil
@@ -202,11 +229,13 @@ func (l *SIGTRANLink) WaitReady(ctx context.Context) error {
 
 // Peer returns the current generation, ErrNotReady during setup, or the
 // terminal error (ErrClosed on orderly shutdown).
-func (l *SIGTRANLink) Peer() (*Peer, error) {
+func (l *SIGTRANLink) Peer() (*Peer, error) { return l.peerAt(0) }
+
+func (l *SIGTRANLink) peerAt(i int) (*Peer, error) {
 	l.node.mu.Lock()
 	defer l.node.mu.Unlock()
 	if l.status.Ready {
-		return l.peer, nil
+		return l.ports[i].peer, nil
 	}
 	if !l.status.Retired {
 		return nil, ErrNotReady
@@ -222,9 +251,14 @@ func (l *SIGTRANLink) Status() SIGTRANLinkStatus {
 	l.node.mu.Lock()
 	defer l.node.mu.Unlock()
 	s := l.status
+	if !s.Retired && s.BlockedBy == SIGTRANBlockedSCTP && l.negotiatingIPSP() {
+		s.SCTPEstablished = true
+		s.BlockedBy = SIGTRANBlockedAS
+	}
 	s.Notices = l.evidence.notices.Load()
-	if l.peer != nil {
-		s.RejectedRoutes = l.peer.ingress.RouteMismatch
+	s.RejectedRoutes = l.rejected
+	if !l.attributed && len(l.ports) == 1 {
+		s.RejectedRoutes = l.ports[0].peer.ingress.RouteMismatch
 	}
 	return s
 }
@@ -251,9 +285,22 @@ func (l *SIGTRANLink) stop(err error, layer SIGTRANBlock) {
 	l.stopLocked(err, layer)
 }
 
+// Subscribe can establish the SCTP evidence while Dial or Accept still waits.
+func (l *SIGTRANLink) negotiatingIPSP() bool {
+	return l.cfg.Role == sigtranIPSP && l.evidence.streams.Load() != nil
+}
+
 func (l *SIGTRANLink) stopLocked(err error, layer SIGTRANBlock) {
 	if l.stopped {
 		return
+	}
+	if layer == SIGTRANBlockedSCTP && l.conn == nil && !l.status.SCTPEstablished && l.negotiatingIPSP() {
+		layer = SIGTRANBlockedAS
+	}
+	if err == ErrTransport && l.cfg.Role == sigtranIPSP {
+		if loss := l.evidence.failure.Load(); loss != 0 {
+			layer = SIGTRANBlock(loss)
+		}
 	}
 	if cause := l.ctx.Err(); cause != nil {
 		err, layer = cause, SIGTRANClosed
@@ -268,8 +315,10 @@ func (l *SIGTRANLink) stopLocked(err error, layer SIGTRANBlock) {
 func (l *SIGTRANLink) retireLocked(layer SIGTRANBlock) {
 	if l.status.Ready {
 		l.evidence.retired.Store(true)
-		close(l.peer.conn.done)
-		l.peer.retireLocked()
+		close(l.conn.done)
+		for _, binding := range l.ports {
+			binding.peer.retireLocked()
+		}
 	}
 	l.status = SIGTRANLinkStatus{Generation: l.status.Generation, Retired: true, BlockedBy: layer}
 }

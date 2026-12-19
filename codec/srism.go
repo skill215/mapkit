@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Typed SRI-SM values and TCAP Begin, Continue and End adapters.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-18
 
 // Package codec encodes and decodes SRI-SM, MT and MO ForwardSM,
 // AlertServiceCentre, ReportSM-DeliveryStatus, ReadyForSM and
@@ -16,7 +16,8 @@ import (
 	"github.com/gomaja/go-asn1-tcap/gsmmap"
 )
 
-// SRISMReply is either SRISMResult or UnknownSubscriber in this profile.
+// SRISMReply is SRISMResult or UnknownSubscriber, plus
+// SRISMAbsentSubscriberSM on explicitly enabled paths.
 type SRISMReply interface {
 	isSRISMReply()
 }
@@ -54,9 +55,10 @@ var (
 )
 
 const (
-	gatewayV3         = gsmmap.ShortMsgGatewayContextV3
-	sriSM             = gsmmap.OpCodeSendRoutingInfoForSM
-	unknownSubscriber = gsmmap.ErrorCodeUnknownSubscriber
+	gatewayV3          = gsmmap.ShortMsgGatewayContextV3
+	sriSM              = gsmmap.OpCodeSendRoutingInfoForSM
+	unknownSubscriber  = gsmmap.ErrorCodeUnknownSubscriber
+	absentSubscriberSM = gsmmap.ErrorCodeAbsentSubscriberSM
 )
 
 // Marshal returns an owned encoding of the Begin with an AARQ.

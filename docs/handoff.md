@@ -3,28 +3,22 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Development brief for the next mapkit session.
-SPDX-AI-Date: 2026-12-17
+SPDX-AI-Date: 2026-12-19
 -->
 
 # Development handoff
 
-The [v0.2.0 plan](roadmap/v0.2.0.md) closes the consumer review at K6.0.
-[K7.2 call identity](call-identity.md), [K7.1 diagnostics](diagnostics.md),
-[K6.1 single-ended SIGTRAN](sigtran-endpoint.md),
-[K6.2 both SCTP orientations](validation.md#k62-both-sctp-orientations)
-and [K6.3 routing and retirement](validation.md#k63-routing-and-retirement)
-passed their library checks. The [frozen source candidate](validation.md#v020-source-candidate)
-passed hosted CI, public Go resolution and an independent Go consumer
-review. Release preparation adds an [offline MT boundary regression](../sigtran/forward_sm_test.go)
-and updates the installation instructions. Recheck the selected commit
-after integration using the [release gates](release-readiness.md#release-gates).
-Verify the exact tag separately. Pushing a new v0.2.0 tag starts the
-publication workflow.
-Keep the pinned v0.1.0 commit available for the consumer tests. The
-workflow and tagged verification now target v0.2.0. Preserve the v0.1.0
-tag. Obtain explicit authorization before pushing a branch or publishing.
-Keep the 144 cases, extra overlap checks and five-role scenario separate.
-Neither mapsim migration nor independent peer interoperability is verified.
+The [v0.3.0 scope](roadmap/v0.3.0.md) includes K9–K12. See the
+[mapsim consumer report summary](validation.md#v030-consumer-acceptance)
+and [publication gates](release-readiness.md#release-gates). Preserve
+both historical tags and the original clients. Obtain explicit authorization
+for branch pushes, merge and publication. A new v0.3.0 tag starts the
+publication workflow. Verify the tagged module independently.
+
+Keep K8 transfer, K13 legacy runtime and K14 omission deferred. Leave
+reordered UDT and MP 4 strict pending a confirmed inbound requirement.
+Treat mapsim pinning, independent Tieto HD interoperability and product
+acceptance as separate decisions.
 
 The following brief can be used to start a new development session.
 
@@ -128,8 +122,8 @@ The following brief can be used to start a new development session.
 > before testing a clean commit. Only an explicit --worktree preview
 > includes local files.
 >
-> Preserve docs/api-v0.1.0.md for compatibility and regenerate
-> docs/api-v0.2.0.md with internal/apicheck when the public surface
+> Preserve the v0.1.0 and v0.2.0 inventories for compatibility and generate
+> docs/api-v0.3.0.md with internal/apicheck when the public surface
 > changes. Verify a clean checkout and check hosted CI
 > by SHA. Use scripts/check_candidate.py --public only for a public
 > revision. Collect the resolved module version and digest alongside

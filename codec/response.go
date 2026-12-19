@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Shared backward framing and direct and continued SRI-SM replies.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-18
 
 package codec
 
@@ -73,6 +73,18 @@ func replyComponent(id int8, value SRISMReply) (tcap.Component, error) {
 		if reply != nil {
 			return replyComponent(id, *reply)
 		}
+	case *SRISMAbsentSubscriberSM:
+		if reply != nil {
+			return replyComponent(id, *reply)
+		}
+	case SRISMAbsentSubscriberSM:
+		param, err := reply.marshal()
+		if err != nil {
+			return tcap.Component{}, err
+		}
+		return tcap.Component{ReturnError: &tcap.ReturnError{
+			InvokeID: int64(id), ErrorCode: absentSubscriberSM, Parameter: param,
+		}}, nil
 	case *UnknownSubscriber:
 		if reply != nil {
 			return replyComponent(id, *reply)
@@ -115,11 +127,20 @@ func checkAcceptance(d *tcap.Dialogue, p Procedure) error {
 // When Accept is false, the caller must check for prior acceptance on
 // the same transaction before using the component.
 func (e Envelope) SRISMResponse() (SRISMResponse, error) {
-	return e.srismResponse(nil)
+	return e.SRISMResponseWithProfile(SRISMLegacy)
 }
 
-func (e Envelope) srismResponse(diag *Diagnostics) (SRISMResponse, error) {
-	id, reply, reject, err := parseBackward(e, GatewayV3SRISM, func(c tcap.Component) (int8, SRISMReply, error) { return parseReply(c, diag) })
+// SRISMResponseWithProfile decodes a backward frame with an explicit
+// local reply policy. The caller still owns the transaction binding.
+func (e Envelope) SRISMResponseWithProfile(p SRISMProfile) (SRISMResponse, error) {
+	return e.srismResponse(p, nil)
+}
+
+func (e Envelope) srismResponse(p SRISMProfile, diag *Diagnostics) (SRISMResponse, error) {
+	if !p.Valid() {
+		return SRISMResponse{}, ErrParameter
+	}
+	id, reply, reject, err := parseBackward(e, GatewayV3SRISM, func(c tcap.Component) (int8, SRISMReply, error) { return parseReply(c, p, diag) })
 	if err != nil {
 		return SRISMResponse{}, err
 	}
@@ -160,9 +181,13 @@ func localErrorCode(r *tcap.ReturnError) (MAPErrorCode, error) {
 	return MAPErrorCode(code), nil
 }
 
-func parseReply(c tcap.Component, diag *Diagnostics) (int8, SRISMReply, error) {
+func parseReply(c tcap.Component, p SRISMProfile, diag *Diagnostics) (int8, SRISMReply, error) {
 	if r := c.ReturnResultLast; r != nil && r.Result != nil && r.Result.OpCode == sriSM {
 		v, err := parseResult(r.Result.Parameter, diag)
+		return int8(r.InvokeID), v, err
+	}
+	if r := c.ReturnError; r != nil && r.ErrorCode == absentSubscriberSM && p != SRISMLegacy {
+		v, err := parseSRISMAbsent(r.Parameter, p, diag)
 		return int8(r.InvokeID), v, err
 	}
 	if r := c.ReturnError; r != nil && r.ErrorCode == unknownSubscriber {
@@ -183,6 +208,12 @@ func (e SRISMEnd) Marshal() ([]byte, error) {
 // ParseSRISMEnd requires an accepting AARE and one terminal reply.
 // Use ParseEnvelope and Envelope.SRISMResponse for continued dialogues.
 func ParseSRISMEnd(data []byte) (SRISMEnd, error) {
+	return ParseSRISMEndWithProfile(data, SRISMLegacy)
+}
+
+// ParseSRISMEndWithProfile decodes an accepting direct End with the
+// selected Gateway v3 reply policy.
+func ParseSRISMEndWithProfile(data []byte, p SRISMProfile) (SRISMEnd, error) {
 	e, err := ParseEnvelope(data)
 	if err != nil || e.kind != End {
 		return SRISMEnd{}, ErrTCAP
@@ -190,7 +221,7 @@ func ParseSRISMEnd(data []byte) (SRISMEnd, error) {
 	if e.dialogue == nil {
 		return SRISMEnd{}, ErrDialogue
 	}
-	r, err := e.SRISMResponse()
+	r, err := e.SRISMResponseWithProfile(p)
 	if err != nil {
 		return SRISMEnd{}, err
 	}

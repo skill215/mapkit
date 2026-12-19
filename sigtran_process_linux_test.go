@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Isolated public endpoint processes, SCTP orientations, identity and shutdown checks.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 //go:build linux && mapkit_sctp
 
@@ -234,19 +234,23 @@ func publishRecords(t *testing.T, dir, id string, records []wireRecord) {
 }
 
 func processSockets(t *testing.T) int {
+	return len(processSocketTargets(t))
+}
+
+func processSocketTargets(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir("/proc/self/fd")
 	if err != nil {
 		t.Fatal(err)
 	}
-	total := 0
+	var targets []string
 	for _, entry := range entries {
 		target, _ := os.Readlink("/proc/self/fd/" + entry.Name())
 		if strings.HasPrefix(target, "socket:") {
-			total++
+			targets = append(targets, target)
 		}
 	}
-	return total
+	return targets
 }
 
 func (e *processSide) open(stage string, lists bool) {

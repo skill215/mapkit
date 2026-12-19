@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Opt-in Linux SCTP loopback, static ASP and SGP ownership and peer attachment.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-19
 
 //go:build linux && mapkit_sctp
 
@@ -176,6 +176,9 @@ func newM3UAEndpoint(role SIGTRANRole, key m3ua.ASKey) (*m3ua.Endpoint, error) {
 	congestion := m3ua.CongestionConfig{Default: m3ua.CongestionProfile{
 		Method: m3ua.CongestionNationalWithoutPriorities, MaxLevel: 3,
 	}}
+	if role == sigtranIPSP {
+		return m3ua.NewEndpoint(m3ua.EndpointConfig{Role: m3ua.RoleIPSP, Congestion: &congestion})
+	}
 	if role == SIGTRANSGP {
 		return m3ua.NewEndpoint(m3ua.EndpointConfig{Role: m3ua.RoleSGP, Congestion: &congestion})
 	}
@@ -245,6 +248,8 @@ func (p *sigtranPair) establish(route sigtran.Route, aspID, sgpID string) error 
 }
 
 type sigtranDriver struct {
+	routes    *bindingTable
+	smsc      *smscWriter
 	ctx       context.Context
 	key       m3ua.ASKey
 	usable    func() bool

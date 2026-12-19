@@ -3,10 +3,16 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Protocol and application ownership, API lifecycles and gateway routing boundaries.
-SPDX-AI-Date: 2026-12-17
+SPDX-AI-Date: 2026-12-19
 -->
 
 # Architecture and API contract
+
+v0.3.0 adds [IPSP Single Exchange](sigtran-ipsp.md) and
+[static shared bindings](sigtran-bindings.md). Each binding has its own
+[identity and diagnostics](sigtran-evidence.md) and shares the association
+lifetime. [SRI-SM local 6](srism-absent.md) requires an explicit profile
+on each participating link or binding.
 
 v0.2.0 extends v0.1.0 with [call identity](call-identity.md),
 [discard diagnostics](diagnostics.md) and [single-ended SIGTRAN links](sigtran-endpoint.md).

@@ -2,11 +2,15 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Strict ForwardSM ReturnError decoding with bounded extension handling.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-18
 
 package codec
 
-import wire "github.com/gomaja/go-asn1/telecom/ss7/gsm_map"
+import (
+	wire "github.com/gomaja/go-asn1/telecom/ss7/gsm_map"
+	"github.com/gomaja/go-asn1/telecom/ss7/gsm_map/runtime/ber"
+	"github.com/gomaja/go-asn1/telecom/ss7/gsm_map/runtime/tag"
+)
 
 func parseForwardError(p Procedure, code ForwardSMErrorCode, b []byte) (ForwardSMError, error) {
 	e := ForwardSMError{Code: code}
@@ -25,6 +29,54 @@ func parseForwardError(p Procedure, code ForwardSMErrorCode, b []byte) (ForwardS
 		return ForwardSMError{}, err
 	}
 	return e, nil
+}
+
+func parseAbsentSMParam(b []byte, p Procedure, d *Diagnostics) (AbsentSubscriberSMParam, error) {
+	var w wire.AbsentSubscriberSMParam
+	if w.UnmarshalBER(b) != nil {
+		return AbsentSubscriberSMParam{}, ErrParameter
+	}
+	if p == GatewayV3SRISM {
+		// An ENUMERATED UnknownSubscriber diagnostic is not an
+		// extension of the SRI absent parameter. Only admit unknown
+		// context-specific additions beyond the known fields.
+		for _, raw := range w.ExtData_ {
+			t, err := ber.PeekTag(raw)
+			if err != nil || t.Class != tag.ClassContextSpecific {
+				return AbsentSubscriberSMParam{}, ErrParameter
+			}
+		}
+	}
+	x, err := d.extensions("absentSM", w.ExtensionContainer, w.ExtData_)
+	if err != nil {
+		return AbsentSubscriberSMParam{}, err
+	}
+	value := AbsentSubscriberSMParam{Extensions: x, RequestedRetransmissionTime: readTime(w.RequestedRetransmissionTime)}
+	if n := w.AbsentSubscriberDiagnosticSM; n != nil {
+		if *n < 0 || *n > 255 {
+			return AbsentSubscriberSMParam{}, ErrParameter
+		}
+		value.Diagnostic = Some(uint8(*n))
+	}
+	if n := w.AdditionalAbsentSubscriberDiagnosticSM; n != nil {
+		if *n < 0 || *n > 255 {
+			return AbsentSubscriberSMParam{}, ErrParameter
+		}
+		value.AdditionalDiagnostic = Some(uint8(*n))
+	}
+	if w.Imsi != nil {
+		value.IMSI = parseDigits(*w.Imsi, 6)
+		if value.IMSI == "" {
+			return AbsentSubscriberSMParam{}, ErrParameter
+		}
+	}
+	if w.UserIdentifierAlert != nil {
+		value.UserIdentifierAlert = parseDigits(*w.UserIdentifierAlert, 6)
+		if value.UserIdentifierAlert == "" {
+			return AbsentSubscriberSMParam{}, ErrParameter
+		}
+	}
+	return value, nil
 }
 
 func decodeErrorParameter(p Procedure, code ForwardSMErrorCode, b []byte) (ForwardSMErrorParameter, error) {
@@ -53,40 +105,7 @@ func decodeErrorParameter(p Procedure, code ForwardSMErrorCode, b []byte) (Forwa
 		}
 		return value, err
 	case AbsentSubscriberSM:
-		var w wire.AbsentSubscriberSMParam
-		if w.UnmarshalBER(b) != nil {
-			return nil, ErrParameter
-		}
-		x, err := d.extensions("absentSM", w.ExtensionContainer, w.ExtData_)
-		if err != nil {
-			return nil, err
-		}
-		value := AbsentSubscriberSMParam{Extensions: x, RequestedRetransmissionTime: readTime(w.RequestedRetransmissionTime)}
-		if n := w.AbsentSubscriberDiagnosticSM; n != nil {
-			if *n < 0 || *n > 255 {
-				return nil, ErrParameter
-			}
-			value.Diagnostic = Some(uint8(*n))
-		}
-		if n := w.AdditionalAbsentSubscriberDiagnosticSM; n != nil {
-			if *n < 0 || *n > 255 {
-				return nil, ErrParameter
-			}
-			value.AdditionalDiagnostic = Some(uint8(*n))
-		}
-		if w.Imsi != nil {
-			value.IMSI = parseDigits(*w.Imsi, 6)
-			if value.IMSI == "" {
-				return nil, ErrParameter
-			}
-		}
-		if w.UserIdentifierAlert != nil {
-			value.UserIdentifierAlert = parseDigits(*w.UserIdentifierAlert, 6)
-			if value.UserIdentifierAlert == "" {
-				return nil, ErrParameter
-			}
-		}
-		return value, nil
+		return parseAbsentSMParam(b, p, d)
 	case SystemFailure:
 		var w wire.SystemFailureParam
 		if w.UnmarshalBER(b) != nil {

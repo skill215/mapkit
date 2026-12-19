@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Public AlertServiceCentre peer calls and typed inbound decisions.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-18
 
 package mapkit
 
@@ -35,7 +35,7 @@ const (
 
 // StartAlertServiceCentre starts a confirmed alert with explicit Abort control.
 func (p *Peer) StartAlertServiceCentre(ctx context.Context, req AlertServiceCentreRequest) (*AlertServiceCentreCall, error) {
-	return startCall(p, func(n *Node) (dialogue.CallOf[AlertServiceCentreReply], error) {
+	return startCall(p, AlertV2, func(n *Node) (dialogue.CallOf[AlertServiceCentreReply], error) {
 		return n.calls.StartAlert(ctx, p.port.Remote(), req, n.cfg.RequestTimeout)
 	})
 }

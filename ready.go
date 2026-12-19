@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Public ReadyForSM calls and typed responder actions.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-18
 
 package mapkit
 
@@ -35,7 +35,7 @@ const (
 
 // StartReadyForSM starts a confirmed readiness notification with explicit Abort control.
 func (p *Peer) StartReadyForSM(ctx context.Context, req ReadyForSMRequest) (*ReadyForSMCall, error) {
-	return startCall(p, func(n *Node) (dialogue.CallOf[ReadyForSMReply], error) {
+	return startCall(p, MWDManagementV3, func(n *Node) (dialogue.CallOf[ReadyForSMReply], error) {
 		return n.calls.StartReady(ctx, p.port.Remote(), req, n.cfg.RequestTimeout)
 	})
 }

@@ -3,18 +3,19 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Public Go module release review, prioritized gaps and acceptance evidence.
-SPDX-AI-Date: 2026-12-17
+SPDX-AI-Date: 2026-12-19
 -->
 
-# v0.2.0 release readiness
+# v0.3.0 release readiness
 
-[Source candidate](validation.md#v020-source-candidate) · [Release preparation](validation.md#release-preparation) · [API](api-v0.2.0.md) · [Upgrade notes](../CHANGELOG.md#v020)
+[Consumer acceptance](validation.md#v030-consumer-acceptance) · [Library scope](roadmap/v0.3.0.md#release-decision) · [API](api-v0.3.0.md) · [Upgrade notes](../CHANGELOG.md#v030)
 
-v0.2.0 adds [single-ended SIGTRAN](sigtran-endpoint.md),
-[call identity](call-identity.md) and [discard diagnostics](diagnostics.md).
-Keep the released v0.1.0 tag and its API inventory unchanged. The commands
-on this page target v0.2.0. Hosted CI, public resolution by commit and
-publication are separate gates.
+v0.3.0 covers [IPSP](sigtran-ipsp.md), [shared bindings](sigtran-bindings.md),
+[attribution](sigtran-evidence.md) and [Gateway v3 local 6](srism-absent.md).
+Keep both earlier tags and their API inventories unchanged. The commands
+on this page target v0.3.0. Gates 1–4 of the [library plan](roadmap/v0.3.0.md#release-gates)
+apply here. Real Tieto HD interoperability and product acceptance remain
+unverified and require their own evidence.
 
 **Inherited scope** — The library
 covers both roles of all six [planned procedures](roadmap/v0.1.0.md)
@@ -33,37 +34,39 @@ source revision.
 
 ## Release gates
 
-The [frozen candidate](validation.md#v020-source-candidate) passed the
-source, hosted CI and public revision checks. Its 243-file digest applies
-only to that tree. The release preparation branch includes an additional
-[MT boundary test](../sigtran/forward_sm_test.go). Record the full commit,
-workflow URL, resolved Go version and inventory digest for each revision.
+Compare the 309-file [mapsim input](validation.md#v030-consumer-acceptance)
+with the release tree. Review documentation and release tooling changes
+separately. Requalify any changed runtime, dependency, example, Go test
+or fixture. Record the commit, workflow URL, resolved Go version,
+inventory SHA-256 and both Go checksums for each selected revision.
+The module sum depends on the versioned paths. A local preview sum
+cannot stand in for the published tag.
 
 | Gate | Scope | Acceptance evidence |
 | --- | --- | --- |
-| Source | Clean checkout of the candidate | Review every path, confirm the [API baseline](api-v0.1.0.md), run [validation](validation.md#reproduce-the-checks) and compare downloaded bytes with the selected tree. |
+| Source | Clean checkout of the candidate | Review every path, confirm the [API baseline](api-v0.2.0.md), run [validation](validation.md#reproduce-the-checks) and compare downloaded bytes with the selected tree. |
 | Hosted CI | GitHub Actions on the exact SHA | Require a passing [Offline acceptance](../.github/workflows/ci.yml) run. The workflow opens no SCTP sockets. |
 | Public module | New consumer fetching the exact SHA | Run the [public revision check](#public-revision-check) with no replacement. Confirm file contents, module checksums, API tests and all examples. |
 | Integration | Commit selected on main | Repeat the source, hosted CI and public module checks on that SHA. Compare its tree with the reviewed branch. Refresh the [dependency review](#dependency-inventory) and requalify changed inputs. |
-| Tag and publication | Separate authorization to publish | A new upstream `v0.2.0` tag starts [verification and publication](#tagged-module-and-github-release). Check installation in a clean module, documentation and release notes. |
+| Tag and publication | Separate authorization to publish | A new upstream `v0.3.0` tag starts [verification and publication](#tagged-module-and-github-release). Check installation in a clean module, documentation and release notes. |
 
 For pull requests, record the tested merge SHA separately from the branch
-head. The earlier push run covers the branch commit only. Keep the
-[consumer review](validation.md#v020-source-candidate) separate from the
-[application checks](roadmap/v0.2.0-acceptance.md#consumer-compatibility).
+head. The earlier push run covers the branch commit only. After merge
+compare tree IDs, then verify main by its own SHA before tagging. Keep
+the mapsim dependency change and its acceptance in the consumer repository.
 
 ### Candidate inventory and API
 
-The API checker requires all 563 historical declarations in their
-original builds. The [v0.2.0 inventory](api-v0.2.0.md) has 603. The
-consumer check also compares the entire historical API file with the
-original Git blob.
+The API checker requires all 563 v0.1.0 and 603 v0.2.0 declarations in
+their original builds. The [v0.3.0 inventory](api-v0.3.0.md) has 586
+default and 68 additional Linux declarations. The consumer check compares
+both historical inventories with the original Git blobs.
 
 ```sh
 export GOWORK=off GOTOOLCHAIN=local
 out=$(mktemp -d)
 go run -mod=readonly ./internal/apicheck > "$out/api.md"
-diff -u docs/api-v0.2.0.md "$out/api.md"
+diff -u docs/api-v0.3.0.md "$out/api.md"
 ```
 
 ### Historical v0.1.0 candidate
@@ -91,9 +94,9 @@ Record additive changes in a separate inventory and the upgrade notes.
 ## Local candidate check
 
 On Linux with Go 1.27.5, Python 3.11 or later, Git and a C compiler, populate the
-dependency cache first. Use a checkout with the v0.1.0 release commit
-`c1eb336be0d189ce2a88d2170ca9219f3863db0a` available locally. CI checks
-out full history. Run from the repository root.
+dependency cache first. Keep the v0.1.0 and v0.2.0 commits pinned in
+[BASELINES](../scripts/check_candidate.py) available locally. CI
+checks out full history. Run from the repository root.
 
 ```sh
 export GOWORK=off GOTOOLCHAIN=local
@@ -129,12 +132,12 @@ file proxy. A second file proxy reads the populated dependency cache.
 The consumer starts with an empty module cache and the reviewed dependency
 checksums. It verifies the selected version, absence of a replacement
 and module checksums. It runs the candidate's external tests alongside
-the original v0.1.0 external tests and examples. Each set has its own
+the original v0.1.0 and v0.2.0 external tests and examples. Each set has its own
 directories for the root, codec, sms, sigtran and synthetic fixtures.
-Both import the same downloaded version of mapkit. Neither supplies a
-library implementation. The consumer runs both configurations with
+All three import the same downloaded version of mapkit. The consumer
+runs both configurations with
 the race detector, skips live sockets, executes all eleven current
-default programs and builds both tagged loopback programs.
+default programs and builds all three tagged loopback programs.
 
 ## Public revision check
 
@@ -157,7 +160,7 @@ a tag, changes the default branch or publishes a release.
 
 ## Tagged module and GitHub Release
 
-From a clean checkout with the authorized `v0.2.0` tag pointing to HEAD, run
+From a clean checkout with the authorized `v0.3.0` tag pointing to HEAD, run
 the following command with public network access.
 
 ```sh
@@ -169,7 +172,7 @@ version again after `go mod tidy`. The file comparison, module verification,
 race tests and examples are the same as in the public revision check.
 
 The [workflow](../.github/workflows/ci.yml) runs this check on a
-`v0.2.0` tag push. Only a new tag in the upstream repository enables
+`v0.3.0` tag push. Only a new tag in the upstream repository enables
 the separate publication job. The job has no checkout and runs no
 project code. It compares the tag and main with the tested commit,
 then uses [GitHub CLI](https://cli.github.com/manual/gh_release_create)
@@ -179,7 +182,7 @@ retrying the failed job. Preserve the published tag and its contents.
 
 After tag verification, run the [quick start](../README.md#quick-start)
 in a fresh module with `GOWORK=off`. Confirm that
-`go list -m -json github.com/skill215/mapkit` selects `v0.2.0` with no
+`go list -m -json github.com/skill215/mapkit` selects `v0.3.0` with no
 replacement. Check `go mod verify`, the example output and links from
 the GitHub Release. The earlier pseudo-version cannot prove that this
 installation path works.
@@ -242,8 +245,8 @@ is optional. Keep any unverified capabilities out of the release claims.
 
 | Claim | Evidence still needed |
 | --- | --- |
-| Wider SIGTRAN support | [K6.3](validation.md#k63-routing-and-retirement) covers dedicated associations on loopback. Shared associations, live restart and external connections remain unverified. |
-| mapsim adoption | Run [C1–C7](roadmap/v0.2.0-acceptance.md#consumer-compatibility) on the migrated application. The library consumer tests exercise no HTTP server. |
+| Wider SIGTRAN support | Dedicated and shared associations passed isolated tests. Check independent wire behavior, site routing and restart separately. |
+| mapsim adoption | M3.3c/d passed against the local candidate. Verify the selected public module, HTTP, Memory, tagged builds and isolated process tests again on the migrated application. |
 | Transparent gateway transfer | Validate the original bytes and return path before local admission, authorize the alternate responder and prevent duplicate replies. The [HSS example](../examples/hss/README.md) models A with function calls and runs B on a memory link. |
 | Independent interoperability | Record sanitized per-operation, per-role results from an authorized independent peer. Two mapkit nodes share the same codec. |
 | Production throughput | Specify hardware, transport, traffic mix, concurrency, latency distribution and loss. The current results apply to the synthetic local workloads only. |
@@ -274,10 +277,12 @@ go-sctp and go-ctxsync. All ten license files and the three notices
 listed above were present. Additional checksum entries support the Go
 module graph and upstream tests.
 
-The local release preparation scan with `govulncheck -tags mapkit_sctp ./...` built from
-`golang.org/x/vuln` v1.11.0 reported no findings with the database
-timestamp 2026-12-16 21:59:06 UTC. Repeat at the release revision with
-the current database. This scan covers known advisories only.
+On 2026-12-19 the v0.3.0 review reconfirmed all ten license files and
+three notices. The module and checksum files matched v0.2.0. A local
+`govulncheck -tags mapkit_sctp ./...` run built from `golang.org/x/vuln`
+v1.11.0 reported no findings with database timestamp 2026-12-16
+21:59:06 UTC. Repeat at the release revision with the current database.
+This scan covers known advisories only.
 
 ## Verification order
 

@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Outbound dialogue ownership, procedure binding and one-shot MAP completion.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 // Package dialogue owns TCAP transaction lifetimes for one local endpoint.
 package dialogue
@@ -83,7 +83,28 @@ type remoteKey struct {
 	id   codec.TransactionID
 }
 
+// PeerUsage separates pending invokes from open dialogues and records
+// lookup failures for known, live transactions on this receiving peer.
+type PeerUsage struct {
+	Dialogues, Pending int
+	Owner, Duplicate   uint64
+}
+
+// PeerQuota survives removal from the live table for retired snapshots.
+type PeerQuota struct {
+	mu    *sync.Mutex
+	limit int
+	usage PeerUsage
+}
+
+func (q *PeerQuota) Usage() PeerUsage {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.usage
+}
+
 type Table struct {
+	quotas    map[link.Peer]*PeerQuota
 	mu        sync.Mutex
 	limit     int
 	last      uint32
@@ -101,6 +122,19 @@ func New(limit int) (*Table, error) {
 		limit: limit, active: make(map[codec.TransactionID]*transaction),
 		remote: make(map[remoteKey]codec.TransactionID),
 	}, nil
+}
+
+// LimitPeer is called once before publishing a new generation. Like the
+// Node limit, the quota is held through the final End, even after Done.
+func (t *Table) LimitPeer(peer link.Peer, limit int) *PeerQuota {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.quotas == nil {
+		t.quotas = make(map[link.Peer]*PeerQuota)
+	}
+	q := &PeerQuota{mu: &t.mu, limit: limit}
+	t.quotas[peer] = q
+	return q
 }
 
 // Both initiators and responders draw from one non-wrapping local TID space.
@@ -186,7 +220,8 @@ func startTransaction[R any](t *Table, ctx context.Context, peer link.Peer, time
 	if err := ctx.Err(); err != nil {
 		return CallOf[R]{}, err
 	}
-	if len(t.active) >= t.limit {
+	q := t.quotas[peer]
+	if len(t.active) >= t.limit || (q != nil && q.usage.Dialogues >= q.limit) {
 		return CallOf[R]{}, ErrCapacity
 	}
 	id, err := t.nextID()
@@ -206,6 +241,10 @@ func startTransaction[R any](t *Table, ctx context.Context, peer link.Peer, time
 	}}
 	p := &transaction{profile: profile, peer: peer, deadline: time.Now().Add(timeout), call: call}
 	t.active[id] = p
+	if q != nil {
+		q.usage.Dialogues++
+		q.usage.Pending++
+	}
 	t.pending++
 	// Continue never extends this deadline, even after the caller leaves.
 	p.timer = time.AfterFunc(time.Until(p.deadline), func() {
@@ -219,6 +258,23 @@ func startTransaction[R any](t *Table, ctx context.Context, peer link.Peer, time
 	return CallOf[R]{OTID: id, InvokeID: invokeID, Profile: profile, Begin: wire, Done: done, Accepted: call.accepted}, nil
 }
 
+// Preserve Unmatched for every failed lookup. An unknown DTID cannot
+// establish a wrong owner. Decide this before releasing the table lock.
+func (t *Table) unmatchedLocked(from link.Peer, p *transaction, collision bool) {
+	if t.unmatched < math.MaxUint64 {
+		t.unmatched++
+	}
+	if q := t.quotas[from]; p != nil && q != nil {
+		count := &q.usage.Owner
+		if collision {
+			count = &q.usage.Duplicate
+		}
+		if *count < math.MaxUint64 {
+			*count++
+		}
+	}
+}
+
 // Resolve selects the decoder for a backward envelope and counts unmatched
 // identities once. It does not pin the transaction while decoding. Receive
 // must recheck the binding because expiry and cancellation can still win.
@@ -227,7 +283,7 @@ func (t *Table) Resolve(from link.Peer, id codec.TransactionID) (Profile, bool) 
 	defer t.mu.Unlock()
 	p := t.active[id]
 	if p == nil || p.peer != from {
-		t.unmatched++
+		t.unmatchedLocked(from, p, false)
 		return 0, false
 	}
 	return p.profile, true
@@ -258,7 +314,7 @@ func (t *Table) Apply(from link.Peer, r Response) error {
 	// A NULL Reject applies to this transaction's sole outstanding call.
 	// Never invent an ID or use this rule for multiple invokes.
 	if p == nil || p.peer != from || p.profile != r.Profile || hasComponent && (p.call == nil || hasID && p.call.id != id) {
-		t.unmatched++
+		t.unmatchedLocked(from, p, false)
 		return ErrUnmatched
 	}
 	if r.HasReply() {
@@ -272,8 +328,9 @@ func (t *Table) Apply(from link.Peer, r Response) error {
 	if r.Kind == codec.Continue {
 		key := remoteKey{from, r.OTID}
 		owner := t.remote[key]
-		if (p.remote != "" && p.remote != r.OTID) || (owner != "" && owner != r.DTID) {
-			t.unmatched++
+		collision := owner != "" && owner != r.DTID
+		if (p.remote != "" && p.remote != r.OTID) || collision {
+			t.unmatchedLocked(from, p, collision)
 			return ErrUnmatched
 		}
 		if p.remote != "" && !hasComponent {
@@ -308,7 +365,7 @@ func (t *Table) ReceiveAbort(from link.Peer, m codec.AbortMessage) error {
 	defer t.mu.Unlock()
 	p := t.active[m.DTID]
 	if p == nil || p.peer != from {
-		t.unmatched++
+		t.unmatchedLocked(from, p, false)
 		return ErrUnmatched
 	}
 	if m.Cause == nil {
@@ -384,6 +441,7 @@ func (t *Table) failInvoke(peer link.Peer, id codec.TransactionID, reason error)
 func (t *Table) Disconnect(peer link.Peer) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	defer delete(t.quotas, peer)
 	for id, p := range t.active {
 		if p.peer == peer {
 			t.close(id, p, completion{Err: ErrTransport})
@@ -414,6 +472,9 @@ func (t *Table) complete(p *transaction, out completion) {
 	c := p.call
 	p.call = nil
 	t.pending--
+	if q := t.quotas[p.peer]; q != nil {
+		q.usage.Pending--
+	}
 	c.stopCancel()
 	c.publish(out)
 }
@@ -428,6 +489,9 @@ func (t *Table) close(id codec.TransactionID, p *transaction, out completion) er
 
 func (t *Table) release(id codec.TransactionID, p *transaction, out completion) {
 	delete(t.active, id)
+	if q := t.quotas[p.peer]; q != nil {
+		q.usage.Dialogues--
+	}
 	if p.remote != "" {
 		delete(t.remote, remoteKey{p.peer, p.remote})
 	}

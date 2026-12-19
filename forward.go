@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Public MT and MO peer calls, typed response handles and protocol aliases.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-18
 
 package mapkit
 
@@ -69,7 +69,7 @@ const (
 func NewSMRPUI(raw []byte) (SMRPUI, error) { return codec.NewSMRPUI(raw) }
 
 func (p *Peer) startForward(ctx context.Context, req codec.ForwardSMRequest) (*ForwardSMCall, error) {
-	return startCall(p, func(n *Node) (dialogue.CallOf[ForwardSMReply], error) {
+	return startCall(p, req.Procedure(), func(n *Node) (dialogue.CallOf[ForwardSMReply], error) {
 		return n.calls.StartForward(ctx, p.port.Remote(), req, n.cfg.RequestTimeout)
 	})
 }

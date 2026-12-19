@@ -3,10 +3,13 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Evidence matrix, synthetic fixture provenance and validation commands.
-SPDX-AI-Date: 2026-12-17
+SPDX-AI-Date: 2026-12-19
 -->
 
 # Validation
+
+Start with the [v0.3.0 consumer acceptance](#v030-consumer-acceptance)
+and the [release checks](release-readiness.md#release-gates).
 
 See [K7.2 call identity](#k72-call-identity), [K7.1 discard diagnostics](#k71-discard-diagnostics),
 [K6.1 single-ended SIGTRAN](#k61-single-ended-sigtran),
@@ -15,6 +18,276 @@ See [K7.2 call identity](#k72-call-identity), [K7.1 discard diagnostics](#k71-di
 [K9 local qualification](#k9-local-qualification)
 and the [v0.2.0 source candidate](#v020-source-candidate). The [v0.2.0 acceptance matrix](roadmap/v0.2.0-acceptance.md)
 tracks pending gates. The procedure evidence below records v0.1.0 coverage.
+
+For the separate v0.3.0 SRI-SM extension, see the [K12 fixtures,
+policy checks and isolated exchanges](srism-absent.md#verification).
+
+[K13 legacy lookup checks](roadmap/k13-legacy-lookups.md#reproduce-offline)
+cover synthetic wire samples, rejection at the public codec boundary and
+Memory isolation. Neither legacy profile is enabled in the runtime.
+The separate [isolated IP-SM-GW run](roadmap/k13-legacy-lookups.md#ip-sm-gw-relay-observations)
+confirmed MO acknowledgement and MT receipt. The MT acknowledgement
+failed. The MAP side used local queues, so the independent-peer column
+below is unchanged.
+
+## v0.3.0 consumer acceptance
+
+On 2026-12-19 mapsim M3.3c/d tested the 309-file mapkit worktree
+based on v0.2.0 commit `ec238d9a9eb2bc7ed2e989298c62ea3d25ecb3c9`.
+The source is identified by its inventory, since the base commit alone
+does not contain the additions. A fresh inventory at release review
+matched the consumer's report byte for byte.
+
+| Reviewed input | SHA-256 |
+| --- | --- |
+| Consumer worktree inventory, sorted paths and file digests | `681b5fce02ff4130d2939210ef13a103b9a451fd7e160cc5b4ca2c2b7ca325c2` |
+| Staged mapsim input reported by the consumer | `92df0b921afb69fc352ee12b4f141ac160edc333c7ab7307171a7b185667f43c` |
+| Consumer console across three cold boots, reported by mapsim | `f86b58d4fdef17511672da4bcd9c6c1de797bb596d91ed2b1e0e0b8a517551d6` |
+
+The consumer report (`docs/roadmap/m3-3-candidate-results.md` in mapsim)
+used Go 1.27.5, an independent module, a file proxy, `GOWORK=off` and
+no replacement. The application used HTTP and a controlled SCTP peer
+with shared public codecs. Each of three no-NIC QEMU boots exercised
+strict, HLR/CS and SMSC profiles as both dialer and listener. The 18
+cases produced 108 inbound decisions, 126 outbound terminal outcomes
+and 360 events. Outcomes include intentional silence, cancellation
+and link loss. The report records no failures, skips, races or residual
+SCTP associations.
+
+These checks covered K9 activation and DATA, K10 service permissions,
+K11 owner and generation checks, and K12 success, unknown subscriber
+and both local 6 policies with direct End. The [library's separate
+consumer suite](#directional-ipsp-acceptance) also exercises Continue.
+Keep the two sets of transaction counts separate.
+
+Release preparation updates documentation, the API inventory heading
+and release tooling. Compare the resulting tree separately by commit
+and tag. The [public inventory](api-v0.3.0.md) contains 654 declarations,
+including all 603 v0.2.0 declarations in the original builds. The
+mapsim application pin remained v0.2.0 during this review. Its migration
+and M4 relay acceptance are separate tasks. Real Tieto HD interoperability
+remains unverified. The [earlier management check](#independent-hd-management)
+did not qualify either field MO or MT.
+
+## Gateway profile review
+
+On 2026-12-19 the local v0.3.0 worktree based on `ec238d9` ran the
+following checks with Go 1.27.5 on Linux amd64. The [Go source and test
+digest](sigtran-ipsp.md#reproduction-and-results) for this run was
+`bd7dd5f928a6749e33094de2db2c3fb697352caca056d757011e9e603cc2f066`.
+
+```sh
+export GOWORK=off GOTOOLCHAIN=local GOPROXY=off MAPKIT_SCTP_LOOPBACK=0
+go test -mod=readonly -race -shuffle=on -count=1 -tags mapkit_sctp \
+  -run '^Test(Legacy|Forward|SRISMAbsent|SIGTRAN(Association|Shared|Binding))' \
+  . ./codec ./internal/legacycheck
+go run -mod=readonly ./examples/forward
+```
+
+All 46 selected top-level tests passed without skips. The Memory
+example completed MT after an accepting Continue and returned a typed
+congestion error for MO. The [relay controls](../legacy_ingress_test.go)
+accepted an inbound MO without IMSI and rejected a new outbound MO
+with that omission. The MT control rejected an empty Begin followed
+by the first Invoke in Continue. The same Invoke in Begin reached its
+handler. Acceptance of a pending Invoke and deferred submission of a
+first Invoke have different state requirements.
+
+A separate socket-free public API check followed
+[`TestSIGTRANAssociationContract`](../sigtran_association_linux_test.go).
+Starting from `singleConfig()`, set both management initiators to
+`InitiateLocally`, both SSNs to 8, `Receive` to `{MORelayV3}` and
+`Originate` to `{MTRelayV3}`. Call `OpenAssociation` with an already
+canceled context. Configuration validation precedes cancellation.
+
+| Inbound / outbound RC | Inbound / outbound NA | Expected and observed |
+| --- | --- | --- |
+| 0 / 0 | omitted / omitted | `context.Canceled` |
+| 0 / 0 | 0 / 0 | `context.Canceled` |
+| omitted / omitted | omitted / omitted | `ErrConfig` |
+| 0 / 1 | omitted / omitted | `ErrConfig` |
+| 0 / 0 | omitted / 0 | `ErrConfig` |
+
+Zero denotes a present field. Every call returned a nil association
+and left node statistics at zero. This tests local configuration only.
+The [HD preflight](roadmap/k13-legacy-lookups.md#gateway-preflight-on-2026-12-19)
+did not establish the peer's wire scope. The following run exercised
+management independently. Live DATA and both relay legs remain open.
+
+## Independent HD management
+
+**2026-12-19 · IP-SM-GW · second IPSP pair · management passed.**
+An [external Go listener](../examples/hdpeer/README.md) ran on the MSC
+simulator server in a dedicated Linux 6.6.114.1 guest. It used only
+mapkit public APIs. The legacy ASP stayed offline and read-only. A
+temporary point-to-point link restricted the guest to the selected
+SCTP address and port pair, with no default route. The link blocked
+M3UA DATA in both directions. Both MAP procedure lists were empty.
+Neither host loaded kernel SCTP.
+
+The build used the unreleased worktree based on `ec238d9`, Go 1.27.5
+linux/amd64, `CGO_ENABLED=0`, `-tags mapkit_sctp -mod=readonly -trimpath`
+and `-ldflags='-s -w'`. The separate module `example.org/hdqualification`
+selected a private file-proxy preview `v0.0.0-localtest`, without a
+replacement. The [pins](../go.mod) included go-m3ua at `184d9ca3a994`
+and go-sctp at `2d7d4d9cb936`. These SHA-256 values identify the
+**field build**, before the follow-up regression and documentation.
+
+| Input or artifact | Digest |
+| --- | --- |
+| Candidate inventory, 295 files | `c3957eee49ab16f41db606e40feff705e89ee2f26177fe3d08c2d50ce87c8166` |
+| Go sources and tests | `5ead3a2e0e8319358519c7b539bc933454ec95c0798d12f7af670517a830e671` |
+| External module list, `go list -m -mod=readonly all` | `c5c4775367a8ef69b6d925703f4bd47bea4b871916109e68640aa821b5604df3` |
+| Executable verified on the MSC server | `aac033915d7559fd3124180a6e1902f241abb21c3b7107d6bc827dd7b6e01346` |
+
+### Observed management exchange
+
+The initial link check missed a split serial readiness line and passed
+zero frames. After buffering complete lines, the following correlated
+sample ran from 04:00:54 to 04:01:19 UTC. The read-only HD status
+queries executed during the hold and again after close. The manager
+reported an audit log rotation warning. No log permissions were changed.
+
+| Check | Observation |
+| --- | --- |
+| SCTP | HD sent INIT. The listener answered. Both cookie messages completed. The socket reported 17 streams in each direction. HD counted one established association. |
+| IPSP Single Exchange | Stream 0 carried client ASPUP and HD ACK without RC or NA, then client ASPAC and HD ACK with Loadshare and one explicit RC 0 each, without NA. HD sent AS state notifications without RC. |
+| Readiness | `WaitReady` returned successfully. The AS and binding remained eligible after 25 seconds. HD showed the second SP and AS Active and the second SCCP destination Allowed. The other path stayed Down and Prohibited. |
+| Retirement | ASPIA and ASPDN were acknowledged. A fresh HD INIT during shutdown completed SCTP setup and immediately shut down without another ASPUP. The guest reported zero associations and the client had zero pending, dialogue, inbound and rejection counts. HD returned to zero associations, both SPs and ASes Down and both SCCP destinations Prohibited. |
+
+### DATA evidence and decision
+
+No live DATA was observed. Two **historical** captures matched the
+same two addresses, ports, point codes, NI and SCCP service indicator.
+Counts below are complete, unfragmented M3UA DATA observations, without
+deduplication. They cannot establish the current deployment's behavior.
+
+| Direction | Capture A | Capture B | RC field | NA field |
+| --- | ---: | ---: | --- | --- |
+| HD to MSC | 9 | 10 | absent | 8 |
+| MSC to HD | 7 | 8 | present, 0 | 8 |
+
+The historical sample includes deferred MT Invokes and no observed
+local 46 Invoke for this exact pair. The [earlier MO example](roadmap/k13-legacy-lookups.md#ip-sm-gw-relay-observations)
+cannot supply the missing evidence. The active gateway allowed CS
+fallback after IMS failure. ReadyForSM and number conversion were
+enabled. The guide and older peer used different service centres.
+An isolated subscriber, translated parties and safe return path were
+unconfirmed. The field run stopped at management by agreement.
+
+| Live case | Verdict |
+| --- | --- |
+| I1, gateway MO to mapkit | **Blocked before exchange.** No registration or SIP submission. |
+| Direct MT to gateway | **Blocked before exchange.** No MT Begin or IMS delivery attempt. |
+
+Both CSCF simulators retained zero registration, MO and MT counters.
+The queue simulator stayed stopped, XFW local ACK stayed off, and all
+three queues were empty with their prior sizes. The temporary link,
+private profile and guest images were removed. No product configuration,
+dependency or release changed.
+
+### Controlled DATA reproduction
+
+Run [TestSIGTRANLoopbackIPSPRelayScope](../sigtran_ipsp_wire_linux_test.go)
+on a separate isolated kernel. Compile on the build machine and run
+the resulting executable only in a guest with loopback and SCTP.
+
+```sh
+CGO_ENABLED=0 GOWORK=off GOTOOLCHAIN=local GOPROXY=off go test \
+  -tags mapkit_sctp -mod=readonly -trimpath -ldflags='-s -w' -c -o /tmp/scope.test .
+# Inside the loopback-only guest
+MAPKIT_SCTP_LOOPBACK=1 GOMAXPROCS=2 /scope.test -test.v -test.timeout=70s \
+  -test.run '^TestSIGTRANLoopbackIPSP(RelayScope|Wire)$' -test.count=3 -test.shuffle=on
+```
+
+All three repetitions passed in one fresh MSC guest with no network
+adapter, no skips and zero remaining associations. The synthetic peer
+acknowledged Loadshare with explicit RC 0. All DATA carried NA 8.
+With RC omitted, the MO Begin was rejected before admission and the
+matching MT End left the original Call pending. Each refusal added one
+association `Scope` rejection. Adding only RC 0 to the same payload
+admitted the MO, produced its matching End and completed the MT Call
+exactly once. Both outgoing DATA messages matched the exact route.
+The public [driver path](../sigtran_driver_linux.go) requires explicit
+RC even after the AS is resolved. This strict regression remains in
+place alongside the [private HLR/CS tests](sigtran-ipsp.md#internal-hlr-and-cs-adapter).
+
+## Offline relay captures
+
+The [three-trace review](roadmap/relay-captures.md) checked 1,116 DATA
+observations from two IP-SM-GW captures and one merged SMS-FW capture.
+The candidate parsed 1,100 at the offline DATA layer and 1,106 at the
+typed MAP layer when given independently extracted TCAP. These sets
+overlap. [Frame-level controls](roadmap/relay-captures.md#isolated-differences)
+separate priority, UDT ordering, context, component count and TPDU
+failures. No live DATA claim or independent procedure pass follows.
+
+The subsequent [K9 directional DATA matrix](sigtran-ipsp.md#directional-data-scope)
+used synthetic SCCP markers on a loopback-only kernel. It distinguishes
+AS resolution, received TLVs, the two pinned write APIs and the current
+mapkit admission rules for each observed scope. The
+[writer tests](roadmap/k9-directional-rc.md#what-the-pinned-writer-guarantees)
+cover raw DATA under socket and control contention, shared deadlines,
+owner cancellation and peer ABORT. Separate fault injection checks
+single completion and no replay in the existing driver.
+
+The [internal HLR/CS adapter](sigtran-ipsp.md#internal-hlr-and-cs-adapter)
+passed isolated SRI-SM, MO and MT tests with omitted inbound RC and
+explicit outbound RC 0. The [internal SMSC adapter](sigtran-ipsp.md#internal-smsc-adapter)
+omits RC in both DATA directions. Both profiles require NA 8. The
+SMSC tests also cover stalled submission, shutdown during control
+contention and generation reuse.
+
+After [API review](roadmap/k9-directional-rc.md#public-api-review),
+[OpenIPSPWithDataRC](sigtran-ipsp.md#explicit-data-rc-selection)
+added a single declaration under `linux && mapkit_sctp`. Existing
+constructors and the default inventory stayed unchanged. The
+[external suite](sigtran-ipsp.md#external-consumer-verification)
+uses separate application and raw socket processes to check K11 and
+K12 in both DATA profiles. The earlier review wrapper is retired.
+The [external acceptance criteria](roadmap/v0.3.0-acceptance.md#external-acceptance-for-the-new-entry-point)
+apply to the candidate. Independent HD DATA remains unverified.
+
+### Directional IPSP acceptance
+
+**2026-12-19 · Passed locally on the v0.3.0 worktree based on
+`ec238d9`.** The [external consumer procedure](sigtran-ipsp.md#external-consumer-verification)
+used Go 1.27.5 linux/amd64, race detection and an offline file proxy.
+The test binary reports `example.org/mapkit-consumer.test` and
+`github.com/skill215/mapkit v0.0.0-localtest`. All ten module versions
+match [go.mod](../go.mod) with no replacement. The build had 586
+default declarations and 68 tagged additions. The only change to
+the prior inventory was `OpenIPSPWithDataRC`.
+
+| Input at test time | SHA-256 |
+| --- | --- |
+| Go source and tests | `de6aba74f1fa0fc7ff244ca7aaa7e16ec20c2a0e1cd511590168b08e9a272bc2` |
+| 309-file module inventory before recording these results | `488baff411e5587b923c200e90a6e35e160c80b75bb50b71d20a4e20da880535` |
+| Consumer binary | `23909cdbba9af6e3ad3c79ac090333d71cb897493517101ba6bdf5bf652e53bd` |
+| Internal binary | `15b5f3c11ca31dbd765d5029b67ae08f5947e9f08d37a3ebd07b4af8a98241ef` |
+
+QEMU 10.2.1 TCG ran Linux 6.6.114.1 with two virtual CPUs, 1536 MiB,
+loopback only, no network device and no shared mounts. The host had no
+registered SCTP stack. Each seed below identifies a separate cold boot.
+
+| Test selection | Groups per boot | Shuffle seeds |
+| --- | --- | --- |
+| External client | 9 loopback and 2 configuration | `1797660279114125860`, `1797660351955114660`, `1797660419967753860` |
+| Internal complement | 25 loopback and 1 configuration | `1797659967918112360`, `1797660039100582090`, `1797660108836267370` |
+
+All selected groups passed with no skips, race reports or remaining
+SCTP associations. Each external boot matched 19 OTID and Invoke pairs
+per [client and socket combination](sigtran-ipsp.md#external-consumer-verification).
+That gives 228 matched transactions over three boots, including
+deliberate cancellation and loss. The four combinations per boot
+each exercised one ordinary MO and one ordinary MT. The raw peer
+shared public codecs with the client. Independent product routing and
+delivery remain unverified.
+
+Both builds passed vet and socket-free race suites. The tagged SIGTRAN
+suite passed 100 shuffled socket-free rounds. The verifier installed
+53 current, 31 v0.1.0 and 40 v0.2.0 external test files. Each client
+set passed in both builds. The inventory checks passed 13 unit tests.
 
 ## Evidence matrix
 
@@ -1121,7 +1394,7 @@ go mod verify
 go mod tidy -diff
 out=$(mktemp -d)
 go run -mod=readonly ./internal/apicheck > "$out/api.md"
-diff -u docs/api-v0.2.0.md "$out/api.md"
+diff -u docs/api-v0.3.0.md "$out/api.md"
 go build -mod=readonly ./...
 go vet -mod=readonly ./...
 go test -mod=readonly -count=1 -timeout=90s ./...

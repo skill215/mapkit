@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Per-process dialogue checks, opposite-direction overlap, interruption and baseline recovery.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 //go:build linux && mapkit_sctp
 
@@ -26,6 +26,10 @@ type wireExchange struct {
 // Each side observes only its own handles. Recording the original octets
 // lets the parent detect a mismatch even when both replies look correct.
 func (e *processSide) begin(stage string, c wireCase) wireExchange {
+	return e.beginOn(stage, c, c.from)
+}
+
+func (e *processSide) beginOn(stage string, c wireCase, inboundID string) wireExchange {
 	t := e.t
 	t.Helper()
 	x := wireExchange{wireCase: c}
@@ -47,11 +51,23 @@ func (e *processSide) begin(stage string, c wireCase) wireExchange {
 			t.Fatalf("%s request mismatch (%T)", record.Case, in)
 		}
 		k := in.Info()
-		if k.LocalID != e.id || k.PeerID != c.from || k.Generation != e.generation || !k.Deadline.After(time.Now()) {
+		if k.LocalID != e.id || k.PeerID != inboundID || k.Generation != e.generation || !k.Deadline.After(time.Now()) {
 			t.Fatal("inbound identity mismatch", record.Case, k)
 		}
 		record.OTID, record.Invoke = fmt.Sprintf("%x", k.TransactionID), k.InvokeID
 		x.in = in
+	}
+	if e.link != nil {
+		var got mapkit.BindingInfo
+		var ok bool
+		if x.in != nil {
+			got, ok = mapkit.BindingOf(x.in)
+		} else {
+			got, ok = x.call.binding()
+		}
+		if ok || got != (mapkit.BindingInfo{}) {
+			t.Fatal("legacy OpenSIGTRAN returned binding", got)
+		}
 	}
 	e.records = append(e.records, record)
 	return x

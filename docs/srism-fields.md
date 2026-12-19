@@ -3,7 +3,7 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: K2.3 compatibility review, public field contract and mapsim integration.
-SPDX-AI-Date: 2026-12-16
+SPDX-AI-Date: 2026-12-18
 -->
 
 # SRI-SM fields and routing
@@ -11,7 +11,8 @@ SPDX-AI-Date: 2026-12-16
 K2.3 covers one SendRoutingInfoForSM invoke in shortMsgGatewayContext-v3.
 The root package and [codec](../codec/fields.go) share the same typed
 values. Use keyed literals. The original fields keep their default
-encoding.
+encoding. For optional local error 6 and its two diagnostics, see
+[Gateway v3 absent subscriber](srism-absent.md).
 
 ## Standards and upstream review
 

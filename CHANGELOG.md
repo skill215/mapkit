@@ -3,10 +3,52 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Public module releases, compatibility and protocol library changes.
-SPDX-AI-Date: 2026-12-17
+SPDX-AI-Date: 2026-12-19
 -->
 
 # Changelog
+
+## v0.3.0
+
+Install with `go get github.com/skill215/mapkit@v0.3.0`. Go 1.27.5,
+the dependency pins and all 603 v0.2.0 declarations are unchanged.
+The [public API](docs/api-v0.3.0.md) adds 16 default declarations
+and 35 more with Linux `-tags mapkit_sctp`.
+
+- **K9 · [IPSP Single Exchange](docs/sigtran-ipsp.md)**. Select SCTP
+  Dial or Listen and the ASPUP and ASPAC initiators independently.
+  One static Loadshare AS with one member. `OpenAssociation` requires
+  matching explicit DATA RC. Only `OpenIPSPWithDataRC` also accepts
+  HLR/CS (inbound absent, outbound 0) and SMSC (absent both ways).
+  Both use explicit activation RC 0 and DATA NA 8 in both directions.
+- **K10 · [Shared associations](docs/sigtran-bindings.md)**. Provision
+  1–256 exact bindings per ASP, SGP or IPSP association with directional
+  procedure permissions and per-binding limits. All bindings retire
+  together. Reopen explicitly. No replay or automatic failover.
+- **K11 · [Attribution](docs/sigtran-evidence.md)**. Use `BindingOf`
+  for inbound requests and `Call.Binding` for outbound calls. Capture
+  `BindingStatus`, association and binding rejections by generation.
+  Errors handled by the underlying driver can fall outside these counters.
+- **K12 · [SRI-SM replies](docs/srism-absent.md)**. Opt in to Gateway v3
+  `absentSubscriberSM` (local 6), optionally requiring IMSI. Choose
+  a Memory link policy or configure individual SIGTRAN bindings.
+
+### Upgrade from v0.2.0
+
+Existing `OpenSIGTRAN`, Memory and codec callers retain their defaults.
+Keep the legacy SRI policy until the reply switch handles
+`SRISMAbsentSubscriberSM` as a MAP reply with a nil Go error. A MAP
+error supplies no successful route. Keep activation settings and policy
+with the application configuration. A missing RC differs from explicit
+zero. All bindings on an association must use the same DATA profile.
+
+One Invoke per dialogue and one SCCP UDT per TCAP message still apply.
+[Reordered UDT fields and MP 4](docs/roadmap/relay-captures.md#isolated-differences)
+remain strict rejections pending directional evidence. [K8, K13 and
+K14](docs/roadmap/v0.3.0.md#release-decision) stay deferred for runtime
+use. The [mapsim acceptance](docs/validation.md#v030-consumer-acceptance)
+used an isolated candidate. Tieto HD interoperability, field MO/MT,
+product fallback and Home Routing remain unverified.
 
 ## v0.2.0
 

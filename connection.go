@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Local generation attachment, retirement and shutdown ownership.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 package mapkit
 
@@ -70,15 +70,15 @@ func (s peerSender) Send(data []byte) error {
 	err := s.Sender.Send(data)
 	switch err {
 	case link.ErrFull:
-		s.stats.QueueFull++
+		increment(&s.stats.QueueFull)
 	case link.ErrOversized:
-		s.stats.Oversized++
+		increment(&s.stats.Oversized)
 	}
 	return err
 }
 
-// A connection owns the workers for one generation. The memory adapter
-// shares it across two local peers. Other adapters need only one Node.
+// A connection owns workers and one retirement boundary. Memory shares
+// it across two Nodes. An association shares it across all its bindings.
 type connection struct {
 	done    chan struct{}
 	workers sync.WaitGroup
@@ -115,9 +115,9 @@ func (p *Peer) retireLocked() {
 	}
 }
 
-// Close retires this generation and waits for its link workers to exit.
-// A memory connection retires both ends together. Repeated calls and
-// closing an old handle after a reconnect are safe.
+// Close retires all peers on this connection and joins its workers.
+// This includes both ends of a memory connection and all bindings of a
+// shared association. Repeated calls and closing an old handle are safe.
 func (p *Peer) Close() {
 	p.conn.close()
 }

@@ -7,7 +7,7 @@ providers:
 scope: |
   Project-authored protocol and runtime code, tests, synthetic vectors,
   examples, module selection, documentation and CI workflow.
-last-updated: 2026-12-17
+last-updated: 2026-12-19
 ---
 
 # AI disclosure
@@ -143,6 +143,62 @@ guides, public API inventory heading, release notes and validation record.
 The same disclosure covers the synthetic MT-ForwardSM test for the
 single-UDT limit. This work keeps the source candidate's protocol
 implementation and dependency selections unchanged.
+
+Codex (GPT-6, OpenAI) prepared the [v0.3.0 plan](docs/roadmap/v0.3.0.md),
+review probes, K9–K11 contract and [K9 implementation](docs/sigtran-ipsp.md),
+including examples, deterministic and isolated Linux tests, API inventory,
+compatibility tooling and CI checks. The tests use synthetic peers and
+the pinned dependencies. Product interoperability remains open.
+
+Codex (GPT-6, OpenAI) implemented [K10 shared bindings](docs/sigtran-bindings.md),
+including route selection, admission limits, queue scheduling, joint
+retirement, controlled and two-process tests, and candidate checks.
+
+Codex (GPT-6, OpenAI) implemented [K11 attribution](docs/sigtran-evidence.md),
+binding status and rejection counters. This includes the dialogue and
+driver checks, public consumer tests, documentation and the optional
+isolated test binary export.
+
+Codex (GPT-6, OpenAI) prepared the [K12 SRI-SM changes](docs/srism-absent.md),
+including standards review, reply policy and adapters, twelve synthetic
+frames, Memory and Linux tests, CI checks and integration notes.
+
+Codex (GPT-6, OpenAI) prepared the [K13 evidence review](docs/roadmap/k13-legacy-lookups.md),
+offline sample checker, six synthetic frames, dispatch and dialogue
+regressions, and candidate checks. The samples contain synthetic data only.
+
+Codex (GPT-6, OpenAI) revised the [gateway qualification plan](docs/roadmap/v0.3.0.md#independent-gateway-qualification)
+and recorded the [socket-free configuration and relay checks](docs/validation.md#gateway-profile-review).
+Codex also added the [standalone management client](examples/hdpeer/README.md),
+its candidate checks, the [IPSP relay scope regression](sigtran_ipsp_wire_linux_test.go)
+and the [independent management evidence](docs/validation.md#independent-hd-management).
+Codex analyzed three supplied captures offline and documented the
+[sanitized relay observations](docs/roadmap/relay-captures.md) and their
+implications for the development plan.
+Codex added the [isolated directional scope tests](sigtran_ipsp_scope_linux_test.go)
+and recorded the [K9 DATA matrix](docs/sigtran-ipsp.md#directional-data-scope)
+and the remaining adapter design questions.
+Codex prepared the [directional RC design](docs/roadmap/k9-directional-rc.md),
+[isolated writer tests](sigtran_ipsp_writesignal_linux_test.go) and
+[submission failure regressions](sigtran_fault_linux_test.go).
+Codex implemented the [internal HLR/CS adapter](docs/sigtran-ipsp.md#internal-hlr-and-cs-adapter)
+and added its [configuration, admission and isolated wire tests](sigtran_ipsp_hlrcs_linux_test.go).
+Codex implemented the [internal SMSC adapter](docs/sigtran-ipsp.md#internal-smsc-adapter)
+and added [submission and lifetime tests](sigtran_smsc_linux_test.go)
+and [isolated pressure tests](sigtran_ipsp_smsc_linux_test.go).
+Codex reviewed the [IPSP opt-in](docs/roadmap/k9-directional-rc.md#public-api-review),
+documented [external acceptance](docs/roadmap/v0.3.0-acceptance.md#external-acceptance-for-the-new-entry-point)
+and added the [strict caller checks](sigtran_ipsp_contract_linux_test.go)
+and [opt-in consumer test](sigtran_ipsp_optin_linux_test.go).
+Codex implemented [OpenIPSPWithDataRC](sigtran_association_linux.go),
+regenerated the development inventory and added the
+[external application](sigtran_ipsp_consumer_linux_test.go) and
+[raw SCTP peer](sigtran_ipsp_partner_linux_test.go) for isolated
+attribution, reply policy and relay checks.
+
+Codex (GPT-6, OpenAI) prepared the v0.3.0 release checks, workflow
+guards, API heading, upgrade instructions and consumer evidence summary.
+Release preparation preserves the accepted runtime, Go tests and fixtures.
 
 The default covers the hex fixtures. Go sources and tests carry
 file-level `SPDX-AI-*` declarations, following the conventions of

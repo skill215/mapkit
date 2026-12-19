@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Public delivery report types, calls, capability checks and inbound actions.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-18
 
 package mapkit
 
@@ -42,7 +42,7 @@ func NewSMServingNodeList(nodes ...SMServingNodeAddress) (SMServingNodeList, err
 
 // StartReportSMDeliveryStatus starts a confirmed report with explicit Abort control.
 func (p *Peer) StartReportSMDeliveryStatus(ctx context.Context, req ReportSMDeliveryStatusRequest) (*ReportSMDeliveryStatusCall, error) {
-	return startCall(p, func(n *Node) (dialogue.CallOf[ReportSMDeliveryStatusReply], error) {
+	return startCall(p, GatewayV3ReportSMDeliveryStatus, func(n *Node) (dialogue.CallOf[ReportSMDeliveryStatusReply], error) {
 		if req.FailedSMServingNodes.Present() && !p.capabilities.SMServingNodeLists {
 			return dialogue.CallOf[ReportSMDeliveryStatusReply]{}, ErrParameter
 		}

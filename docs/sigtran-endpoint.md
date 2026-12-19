@@ -3,7 +3,7 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Single-ended SIGTRAN ownership, route checks, verified orientations and termination contract.
-SPDX-AI-Date: 2026-12-17
+SPDX-AI-Date: 2026-12-19
 -->
 
 # Single-ended SIGTRAN links
@@ -45,13 +45,11 @@ called titles and SSNs 6 and 8. H can also serve G and V concurrently
 over distinct associations with distinct aliases. Neither case needs a
 second simultaneous path to the same local alias.
 
-Keep one place between DATA validation and TCAP dispatch for a future
-static route table. Today it can select exactly one binding. Reject
-ambiguous profiles. Multiple DPCs, GTs, SSNs, routing contexts or calling
-parties on one association, and redundant paths to one Peer, are deferred.
-Lab limits on ports, association counts, shared AS scope and source
-identities are **unknown**. If a gateway requires shared access, qualify
-that topology separately before offering it.
+`OpenSIGTRAN` remains dedicated to one Peer. For multiple exact paths
+use the [v0.3.0 association API](sigtran-bindings.md). It supports shared
+bindings on one static AS. Redundant paths, multiple ASes on one link
+and automatic failover are outside this profile. Qualify gateway routing
+and capacity separately for each deployment.
 
 ## Public surface
 
