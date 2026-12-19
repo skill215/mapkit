@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Single-peer transport attachment, bounded submission and worker shutdown.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 package mapkit
 
@@ -19,8 +19,9 @@ import (
 type transportPort struct {
 	remote     link.Peer
 	out        chan []byte
-	maxPayload int         // Zero leaves the TCAP codec's own limit in effect.
-	eligible   func() bool // Optional nonblocking check of cached link evidence.
+	wake       chan<- struct{} // Shared writers coalesce wakeups across queues.
+	maxPayload int             // Zero leaves the TCAP codec's own limit in effect.
+	eligible   func() bool     // Optional nonblocking check of cached link evidence.
 }
 
 func (p *transportPort) Remote() link.Peer { return p.remote }
@@ -36,6 +37,12 @@ func (p *transportPort) Send(data []byte) error {
 	}
 	select {
 	case p.out <- bytes.Clone(data):
+		if p.wake != nil {
+			select {
+			case p.wake <- struct{}{}:
+			default:
+			}
+		}
 		return nil
 	default:
 		return link.ErrFull
@@ -64,14 +71,18 @@ func (n *Node) attachTransport(path link.Path, depth int, caps PeerCapabilities,
 	return n.attachTransportLocked(path, depth, caps, t, 0, generation), nil
 }
 
-// The caller holds the node lock and has checked all admission rules.
-// A loopback pair can therefore publish both directions atomically.
-func (n *Node) newTransportLocked(path link.Path, depth int, caps PeerCapabilities, maxPayload int, generation uint64) (*Peer, *transportPort) {
-	port := &transportPort{
+func newTransportPort(path link.Path, depth, maxPayload int, generation uint64) *transportPort {
+	return &transportPort{
 		remote:     link.Peer{Node: path.Remote, Generation: generation},
 		out:        make(chan []byte, depth),
 		maxPayload: maxPayload,
 	}
+}
+
+// The caller holds the node lock and has checked all admission rules.
+// A loopback pair can therefore publish both directions atomically.
+func (n *Node) newTransportLocked(path link.Path, depth int, caps PeerCapabilities, maxPayload int, generation uint64) (*Peer, *transportPort) {
+	port := newTransportPort(path, depth, maxPayload, generation)
 	c := &connection{done: make(chan struct{})}
 	return n.attachLocked(port, c, caps), port
 }
@@ -142,7 +153,7 @@ func (p *Peer) readTransport(t link.Transport, path link.Path) {
 // Never attribute traffic from another route or association epoch to the
 // configured peer, even if its TCAP identifiers match.
 func (p *Peer) receiveFrame(path link.Path, frame link.Frame) {
-	if !frame.Malformed && frame.Path == path {
+	if !frame.Malformed && frame.Mismatch == 0 && frame.Path == path {
 		p.deliver(link.Message{From: p.port.Remote(), Data: frame.Data})
 		return
 	}

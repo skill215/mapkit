@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Node limits, peer API and typed synchronous and asynchronous MAP requests.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 // Package mapkit provides typed GSM MAP exchanges. The current runtime
 // supports SRI-SM, MT/MO ForwardSM, AlertServiceCentre,
@@ -152,9 +152,19 @@ func (n *Node) stopped() bool {
 	}
 }
 
+// Permissions are immutable. The active inbound count is protected by
+// node.mu. Outbound quotas belong to the dialogue table with its timers.
+type peerAdmission struct {
+	originate, receive                    [6]bool
+	maxInbound, inbound                   int
+	procedure, owner, duplicate, capacity uint64
+}
+
 // Peer represents one fixed remote endpoint on one link generation.
 type Peer struct {
+	admission    *peerAdmission
 	capabilities PeerCapabilities
+	srismProfile SRISMProfile
 	node         *Node
 	port         link.Sender
 	conn         *connection
@@ -240,20 +250,27 @@ func (c *Call[R]) Abort(ctx context.Context, reason UserAbort) error {
 // StartSRISM starts a call with explicit abort control. The invocation
 // context and completion semantics are the same as SubmitSRISM.
 func (p *Peer) StartSRISM(ctx context.Context, req SRISMRequest) (*SRISMCall, error) {
-	return startCall(p, func(n *Node) (dialogue.Call, error) {
+	return startCall(p, GatewayV3SRISM, func(n *Node) (dialogue.Call, error) {
 		return n.calls.Start(ctx, p.port.Remote(), req, n.cfg.RequestTimeout)
 	})
 }
 
-func startCall[R any](p *Peer, start func(*Node) (dialogue.CallOf[R], error)) (*Call[R], error) {
+func startCall[R any](p *Peer, profile Procedure, start func(*Node) (dialogue.CallOf[R], error)) (*Call[R], error) {
 	n := p.node
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.stopped() || n.peers[p.ID()] != p {
 		return nil, ErrClosed
 	}
+	if p.admission != nil && !p.admission.originate[profile-1] {
+		increment(&p.admission.procedure)
+		return nil, ErrConfig
+	}
 	call, err := start(n)
 	if err != nil {
+		if err == ErrCapacity && p.admission != nil {
+			increment(&p.admission.capacity)
+		}
 		return nil, err
 	}
 	// Cancellation or expiry can complete the invoke even during submission.
@@ -285,11 +302,19 @@ func (p *Peer) SendRoutingInfoForSM(ctx context.Context, req SRISMRequest) (SRIS
 
 // The runtime and standalone codec share the same protocol values.
 type (
-	SRISMRequest      = codec.SRISMRequest
-	SRISMReply        = codec.SRISMReply
-	SRISMResult       = codec.SRISMResult
-	SRISMError        = codec.SRISMError
-	UnknownSubscriber = codec.UnknownSubscriber
+	SRISMRequest            = codec.SRISMRequest
+	SRISMReply              = codec.SRISMReply
+	SRISMResult             = codec.SRISMResult
+	SRISMError              = codec.SRISMError
+	UnknownSubscriber       = codec.UnknownSubscriber
+	SRISMAbsentSubscriberSM = codec.SRISMAbsentSubscriberSM
+	SRISMProfile            = codec.SRISMProfile
+)
+
+const (
+	SRISMLegacy                 = codec.SRISMLegacy
+	SRISMWithAbsentSubscriberSM = codec.SRISMWithAbsentSubscriberSM
+	SRISMRequireAbsentIMSI      = codec.SRISMRequireAbsentIMSI
 )
 
 // SRISMOutcome has fields Reply (SRISMReply) and Err (error). A MAP error

@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Typed public MAP fixtures and distinct-case accounting for the two-process orientation matrix.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 //go:build linux && mapkit_sctp
 
@@ -30,6 +30,7 @@ type wireOperation struct {
 
 type wireCall struct {
 	info     mapkit.CallInfo
+	binding  func() (mapkit.BindingInfo, bool)
 	accepted <-chan struct{}
 	complete func(*testing.T, context.Context, error) any
 }
@@ -67,7 +68,7 @@ func wireFixture[Q comparable, R any](name string, proc mapkit.Procedure,
 			t.Fatalf("%s Start failed with %v", name, err)
 		}
 		info := c.Info()
-		return wireCall{info: info, accepted: c.Accepted(), complete: func(t *testing.T, ctx context.Context, wantErr error) any {
+		return wireCall{info: info, binding: c.Binding, accepted: c.Accepted(), complete: func(t *testing.T, ctx context.Context, wantErr error) any {
 			t.Helper()
 			var want, reply R
 			if wantErr == nil {

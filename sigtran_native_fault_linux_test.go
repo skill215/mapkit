@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Opt-in socket tests of UDT and UDTS isolation, live M3UA loss and shutdown.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-19
 
 //go:build linux && mapkit_sctp
 
@@ -46,7 +46,11 @@ func TestSIGTRANLoopbackRouteLoss(t *testing.T) {
 			dial.Outbound, dial.Inbound = cfg.Inbound, cfg.Outbound
 			dial.SetupTimeout = cfg.SetupTimeout
 			if mode == "AS" {
-				driver, err := newNativeEndpoint(ctx, dial, &linkEvidence{})
+				scopes, err := dial.dataScopes(Optional[uint32]{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				driver, err := newNativeEndpoint(ctx, dial, &linkEvidence{routes: &bindingTable{scopes: scopes}})
 				if err != nil {
 					t.Fatal(err)
 				}

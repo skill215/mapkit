@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Single-ended DATA route rejection, real SCCP bounds and deterministic transport failure tests.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-19
 
 //go:build linux && mapkit_sctp
 
@@ -12,6 +12,7 @@ import (
 	"context"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 
@@ -27,11 +28,12 @@ import (
 // Control only the upstream write and the local readiness observation.
 type faultEndpoint struct {
 	*controlledEndpoint
-	wire  sigtranDriver
-	epoch atomic.Uint64
-	gate  chan struct{}
-	sent  chan m3ua.DataRequest
-	short bool
+	wire      sigtranDriver
+	epoch     atomic.Uint64
+	gate      chan struct{}
+	sent      chan m3ua.DataRequest
+	short     bool
+	submitErr error
 }
 
 func (d *faultEndpoint) observe() (SIGTRANBlock, error) {
@@ -52,6 +54,9 @@ func (d *faultEndpoint) Write(f link.Frame) error {
 		case d.sent <- req:
 		case <-ctx.Done():
 			return 0, ctx.Err()
+		}
+		if d.submitErr != nil {
+			return 0, d.submitErr
 		}
 		n := len(req.ProtocolData.Data)
 		if d.short {
@@ -170,6 +175,9 @@ func TestSIGTRANEndpointRouteBeforeLookup(t *testing.T) {
 			"stream range":   func(m *m3ua.DataMessage) { m.Stream = 3 },
 			"AS":             func(m *m3ua.DataMessage) { m.AS.RoutingContext++ },
 			"RC":             func(m *m3ua.DataMessage) { m.Scope.RoutingContexts[0]++ },
+			"absent RC":      func(m *m3ua.DataMessage) { m.Scope.RoutingContextSet = false; m.Scope.RoutingContexts = nil },
+			"multiple RCs":   func(m *m3ua.DataMessage) { m.Scope.RoutingContexts = []uint32{1, 2} },
+			"wrong NA":       func(m *m3ua.DataMessage) { m.Scope.NetworkAppearance++ },
 			"NA presence":    func(m *m3ua.DataMessage) { m.Scope.NetworkAppearanceSet = false },
 			"OPC":            func(m *m3ua.DataMessage) { m.ProtocolData.OriginatingPointCode++ },
 			"DPC":            func(m *m3ua.DataMessage) { m.ProtocolData.DestinationPointCode++ },
@@ -299,6 +307,60 @@ func TestSIGTRANEndpointWriteFailure(t *testing.T) {
 				t.Fatal(block, l.Status(), p.TransportStats(), len(d.sent))
 			}
 			requireProcedureDrain(t, n)
+		})
+	}
+}
+
+// Inject the two outcomes observed on the pinned DATA path into the
+// existing writer. A canceled Begin can already be owned by the writer.
+// Neither submission outcome may replay it or release a queued successor.
+func TestSIGTRANDataWriteOutcomes(t *testing.T) {
+	for _, tc := range []struct {
+		outcome m3ua.DataSendOutcome
+		cause   error
+	}{
+		{m3ua.DataNotSent, syscall.EAGAIN},
+		{m3ua.DataSendIndeterminate, syscall.ECONNRESET},
+	} {
+		t.Run(tc.outcome.String(), func(t *testing.T) {
+			for _, canceled := range []bool{false, true} {
+				synctest.Test(t, func(t *testing.T) {
+					n := transportNode(t)
+					l, p, d := openFault(t, n, endpointConfig(), false)
+					d.submitErr = &m3ua.DataWriteError{AS: d.wire.key, Stream: 1, Outcome: tc.outcome, Err: tc.cause}
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					first, err := p.StartSRISM(ctx, syntheticQuery)
+					if err != nil || !first.Info().BeginEnqueued {
+						t.Fatal("first Begin", err)
+					}
+					synctest.Wait()
+					second := startFaultCall(t, p, syntheticQuery, true)
+					want := ErrTransport
+					if canceled {
+						cancel()
+						synctest.Wait()
+						want = context.Canceled
+					}
+					close(d.gate) // all subsequent attempts would also be observable
+					<-l.Done()
+					checkOutcome(t, first.Done(), SRISMOutcome{Err: want})
+					checkOutcome(t, second.Done(), SRISMOutcome{Err: ErrTransport})
+					if len(d.sent) != 1 || l.Err() != ErrTransport || !p.TransportStats().DriverFailed {
+						t.Fatal(canceled, len(d.sent), l.Err(), p.TransportStats())
+					}
+					msg, err := sigtran.ParseSCCP((<-d.sent).ProtocolData.Data)
+					udt, ok := msg.(sigtran.UDT)
+					if err != nil || !ok {
+						t.Fatal("missing submitted UDT", err)
+					}
+					begin, err := codec.ParseSRISMBegin(udt.Payload)
+					if err != nil || begin.OTID != first.Info().TransactionID || begin.InvokeID != first.Info().InvokeID {
+						t.Fatal("wrong submission", begin, err)
+					}
+					requireProcedureDrain(t, n)
+				})
+			}
 		})
 	}
 }

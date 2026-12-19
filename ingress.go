@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: TCAP classification, transaction-bound response decoding and generation-scoped admission.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 package mapkit
 
@@ -27,7 +27,9 @@ func (p *Peer) resolveBackward(from link.Peer, env codec.Envelope) (dialogue.Pro
 		return 0, false
 	}
 	if in := n.accepted[env.DTID()]; in != nil {
-		if in.key.peer != p || !env.IsEmptyEnd() {
+		if in.key.peer != p {
+			p.wrongOwnerLocked()
+		} else if !env.IsEmptyEnd() {
 			n.dropLocked(&p.discards.Other)
 		} else if in.availableLocked() == nil {
 			in.finishLocked(ErrMissingReply)
@@ -37,12 +39,29 @@ func (p *Peer) resolveBackward(from link.Peer, env codec.Envelope) (dialogue.Pro
 	return n.calls.Resolve(from, env.DTID())
 }
 
+// Accepted inbound dialogues belong to the Node. The outbound table
+// checks ownership under its own lock, including expiry races.
+func (p *Peer) wrongOwnerLocked() {
+	if p.admission != nil {
+		increment(&p.admission.owner)
+	}
+	p.node.dropLocked(&p.discards.Other)
+}
+
+func (p *Peer) duplicateLocked() {
+	if p.admission != nil {
+		increment(&p.admission.duplicate)
+	}
+	p.node.dropLocked(&p.discards.DuplicateBegin)
+}
+
 // Decode outside the node lock. Recheck the link generation at admission
 // because retirement may have raced decoding.
 func (p *Peer) deliver(msg link.Message) {
 	env, err := codec.ParseEnvelope(msg.Data)
 	parseFailed := err != nil
 	var request any
+	var procedure codec.Procedure
 	var id int8
 	var r dialogue.Response
 	var abort codec.AbortMessage
@@ -51,10 +70,9 @@ func (p *Peer) deliver(msg link.Message) {
 		case codec.Abort:
 			abort, err = env.Abort()
 		case codec.Begin:
-			var profile codec.Procedure
-			profile, err = env.Procedure()
+			procedure, err = env.Procedure()
 			if err == nil {
-				switch profile {
+				switch procedure {
 				case codec.MWDManagementV3:
 					var b codec.ReadyForSMBegin
 					b, err = env.ReadyForSMBegin()
@@ -102,7 +120,7 @@ func (p *Peer) deliver(msg link.Message) {
 				r = dialogue.FromAlert(v)
 			case dialogue.GatewayV3SRISM:
 				var v codec.SRISMResponse
-				v, err = env.SRISMResponse()
+				v, err = env.SRISMResponseWithProfile(p.srismProfile)
 				r = dialogue.FromSRISM(v)
 			case codec.MTRelayV3, codec.MORelayV3:
 				var v codec.ForwardSMResponse
@@ -135,8 +153,13 @@ func (p *Peer) deliver(msg link.Message) {
 	}
 	switch env.Kind() {
 	case codec.Begin:
+		if p.admission != nil && !p.admission.receive[procedure-1] {
+			increment(&p.admission.procedure)
+			n.dropLocked(&p.discards.Other)
+			return
+		}
 		if n.calls.HasRemote(msg.From, env.OTID()) {
-			n.dropLocked(&p.discards.DuplicateBegin)
+			p.duplicateLocked()
 			return
 		}
 		n.admitLocked(p, env.OTID(), id, request)
@@ -144,7 +167,11 @@ func (p *Peer) deliver(msg link.Message) {
 	case codec.Abort:
 		if in := n.accepted[abort.DTID]; in != nil {
 			_, refused := abort.Cause.(DialogueRefusal)
-			if in.key.peer != p || refused {
+			if in.key.peer != p {
+				p.wrongOwnerLocked()
+				return
+			}
+			if refused {
 				n.dropLocked(&p.discards.Other)
 				return
 			}
@@ -156,6 +183,9 @@ func (p *Peer) deliver(msg link.Message) {
 		err = n.calls.ReceiveAbort(msg.From, abort)
 	case codec.Continue, codec.End:
 		if r.Kind == codec.Continue && n.active[requestKey{p, r.OTID}] != nil {
+			if p.admission != nil {
+				increment(&p.admission.duplicate)
+			}
 			n.dropLocked(&p.discards.Other)
 			return
 		}

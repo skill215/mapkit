@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Bounded inbound queue, original request identity and direct and continued MAP response handles.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 package mapkit
 
@@ -115,10 +115,13 @@ func (in *inbound) Err() error {
 func (n *Node) admitLocked(p *Peer, tid codec.TransactionID, id int8, request any) {
 	key := requestKey{p, tid}
 	if n.active[key] != nil {
-		n.dropLocked(&p.discards.DuplicateBegin)
+		p.duplicateLocked()
 		return
 	}
-	if len(n.active) >= n.cfg.MaxInbound {
+	if len(n.active) >= n.cfg.MaxInbound || (p.admission != nil && p.admission.inbound >= p.admission.maxInbound) {
+		if p.admission != nil {
+			increment(&p.admission.capacity)
+		}
 		n.dropLocked(&p.discards.InboundCapacity)
 		return
 	}
@@ -154,6 +157,9 @@ func (n *Node) admitLocked(p *Peer, tid codec.TransactionID, id int8, request an
 		end()
 		n.dropLocked(&p.discards.Other)
 		return
+	}
+	if p.admission != nil {
+		p.admission.inbound++
 	}
 	n.active[key] = in
 	in.queued = n.queue.PushBack(handle)
@@ -239,6 +245,9 @@ func (in *inbound) finishLocked(err error) {
 	in.finished = true
 	in.err = err
 	delete(n.active, in.key)
+	if limit := in.key.peer.admission; limit != nil {
+		limit.inbound--
+	}
 	if in.accepted {
 		delete(n.accepted, in.localID)
 	}
@@ -270,6 +279,11 @@ func (in *inbound) prepare(r dialogue.Response) (dialogue.Response, error) {
 		return dialogue.Response{}, err
 	}
 	r.Profile = in.profile
+	if r.SRISM != nil {
+		if err := (codec.SRISMResponse{Reply: r.SRISM}).CheckProfile(in.key.peer.srismProfile); err != nil {
+			return dialogue.Response{}, err
+		}
+	}
 	if err := r.Check(in.constraints); err != nil {
 		return dialogue.Response{}, err
 	}

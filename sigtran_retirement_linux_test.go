@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Bounded single-ended submission, withdrawal, shutdown and stale generation checks.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 //go:build linux && mapkit_sctp
 
@@ -40,7 +40,12 @@ func requireRetired(t *testing.T, n *Node, l *SIGTRANLink, p *Peer) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("link failed to join")
 	}
-	if l.driver != nil || len(n.reservations)+len(n.peers) != 0 || p.port.(*transportPort).out != nil ||
+	for _, b := range l.ports {
+		if b.port.out != nil || b.port.wake != nil || b.port.eligible != nil {
+			t.Fatal("retained transport queue or driver", b.peer.ID())
+		}
+	}
+	if l.driver != nil || len(n.reservations)+len(n.peers) != 0 ||
 		!l.Status().Retired || !p.TransportStats().Retired {
 		t.Fatal("resources retained", l.Status(), p.TransportStats())
 	}

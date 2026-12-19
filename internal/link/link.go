@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Peer identity and addressed TCAP payload ownership.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-18
 
 // Package link defines the identity of a peer on a local endpoint.
 package link
@@ -47,6 +47,17 @@ type Path struct {
 	Epoch       uint64
 }
 
+// Mismatch identifies the first routing check that failed before TCAP.
+type Mismatch uint8
+
+const (
+	EndpointMismatch Mismatch = iota + 1
+	StreamMismatch
+	ScopeMismatch
+	LabelMismatch
+	PartyMismatch
+)
+
 // Frame carries one TCAP payload and its observed or required path.
 type Frame struct {
 	Path Path
@@ -54,6 +65,7 @@ type Frame struct {
 	// Malformed marks a rejected lower-layer message. It carries no
 	// trusted path or payload and does not terminate the transport.
 	Malformed bool
+	Mismatch  Mismatch
 }
 
 // Transport owns one full-duplex TCAP path for a fixed route and epoch.

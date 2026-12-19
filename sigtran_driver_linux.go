@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: M3UA activation, destination and epoch checks, SCCP transport and return notice isolation.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-19
 
 //go:build linux && mapkit_sctp
 
@@ -84,6 +84,17 @@ func matchesScope(key m3ua.ASKey, s m3ua.WireScope) bool {
 		s.RoutingContextSet && len(s.RoutingContexts) == 1 && s.RoutingContexts[0] == key.RoutingContext
 }
 
+// The pin can resolve an omitted RC to an explicit AS. Check the wire
+// independently, without weakening SSNM or the strict pair driver.
+func (d *sigtranDriver) matchesDataScope(s m3ua.WireScope) bool {
+	if d.routes != nil && !d.routes.scopes.inbound.RoutingContext.Present() {
+		na, present := d.routes.scopes.inbound.NetworkAppearance.Get()
+		return present && s.NetworkAppearanceSet && s.NetworkAppearance == na &&
+			!s.RoutingContextSet && len(s.RoutingContexts) == 0
+	}
+	return matchesScope(d.key, s)
+}
+
 func (p *sigtranPair) report(state m3ua.DestinationAvailability) error {
 	return p.sgp.endpoint.ReportDestinationAvailability(destinationReport(p.key, p.sgp.in.DPC, state))
 }
@@ -127,16 +138,34 @@ func (p *sigtranPair) activate() error {
 }
 
 func (d *sigtranDriver) Write(f link.Frame) error {
+	if d.routes != nil && !d.routes.scopes.outbound.RoutingContext.Present() {
+		if d.smsc == nil {
+			return ErrTransport
+		}
+		return d.writeFrame(f, d.smsc.write)
+	}
 	return d.writeFrame(f, d.assoc.WriteDataContext)
 }
 
 // Keep the complete DATA write contract at the adapter boundary. Only
 // the final upstream submission depends on the socket.
 func (d *sigtranDriver) writeFrame(f link.Frame, send func(context.Context, m3ua.DataRequest) (int, error)) error {
-	if f.Path != d.path {
+	path, out := d.path, d.out
+	if d.routes != nil {
+		i, ok := d.routes.ids[f.Path.Remote]
+		if !ok {
+			return sigtran.ErrRoute
+		}
+		entry := d.routes.entries[i]
+		path.Remote, out = entry.cfg.ID, entry.cfg.Outbound
+		if len(f.Data) > entry.outboundBudget {
+			return sigtran.ErrData
+		}
+	}
+	if f.Path != path {
 		return sigtran.ErrRoute
 	}
-	b, err := (sigtran.UDT{Called: d.out.Called, Calling: d.out.Calling, ReturnOnError: true, Payload: f.Data}).Marshal()
+	b, err := (sigtran.UDT{Called: out.Called, Calling: out.Calling, ReturnOnError: true, Payload: f.Data}).Marshal()
 	if err != nil {
 		return err
 	}
@@ -183,10 +212,14 @@ func (d *sigtranDriver) ingress(m *m3ua.DataMessage) (link.Frame, bool) {
 	case nil:
 		return f, true
 	case sigtran.ErrNotice:
-		d.notices.Add(1)
+		for v := d.notices.Load(); v != ^uint64(0); v = d.notices.Load() {
+			if d.notices.CompareAndSwap(v, v+1) {
+				break
+			}
+		}
 		return link.Frame{}, false
 	case sigtran.ErrRoute:
-		return link.Frame{}, true
+		return f, true
 	default:
 		return link.Frame{Malformed: true}, true
 	}
@@ -200,30 +233,48 @@ func (d *sigtranDriver) decode(m *m3ua.DataMessage) (link.Frame, error) {
 	if m == nil || m.ProtocolData == nil {
 		return link.Frame{}, sigtran.ErrData
 	}
-	if m.Stream == 0 || (d.inStreams != 0 && m.Stream >= d.inStreams) || m.AS != d.key || !matchesScope(d.key, m.Scope) ||
-		!d.sameAssociation(m.Association, m.Epoch) {
-		return link.Frame{}, sigtran.ErrRoute
+	switch {
+	case !d.sameAssociation(m.Association, m.Epoch):
+		return link.Frame{Mismatch: link.EndpointMismatch}, sigtran.ErrRoute
+	case m.Stream == 0 || (d.inStreams != 0 && m.Stream >= d.inStreams):
+		return link.Frame{Mismatch: link.StreamMismatch}, sigtran.ErrRoute
+	case m.AS != d.key || !d.matchesDataScope(m.Scope):
+		return link.Frame{Mismatch: link.ScopeMismatch}, sigtran.ErrRoute
 	}
 	pd := m.ProtocolData
 	r := d.in
 	if pd.ServiceIndicator != params.ServiceIndSCCP || pd.OriginatingPointCode != uint32(r.OPC) ||
 		pd.DestinationPointCode != uint32(r.DPC) || uint8(pd.NetworkIndicator) != r.NI ||
 		pd.MessagePriority > 3 || pd.SignallingLinkSelection > 15 {
-		return link.Frame{}, sigtran.ErrRoute
+		return link.Frame{Mismatch: link.LabelMismatch}, sigtran.ErrRoute
 	}
 	msg, err := sigtran.ParseSCCP(pd.Data)
 	if err != nil {
 		return link.Frame{}, err
 	}
+	var parties partyPair
+	var payload []byte
+	notice := false
 	switch v := msg.(type) {
 	case sigtran.UDT:
-		if v.Called == r.Called && v.Calling == r.Calling {
-			return link.Frame{Path: d.path, Data: v.Payload}, nil
-		}
+		parties, payload = partyPair{v.Calling, v.Called}, v.Payload
 	case sigtran.UDTS:
-		if v.Called == r.Called && v.Calling == r.Calling {
-			return link.Frame{}, sigtran.ErrNotice
-		}
+		parties, notice = partyPair{v.Calling, v.Called}, true
+	default:
+		return link.Frame{Mismatch: link.PartyMismatch}, sigtran.ErrRoute
 	}
-	return link.Frame{}, sigtran.ErrRoute
+	path := d.path
+	if d.routes != nil {
+		i, ok := d.routes.inbound[parties]
+		if !ok {
+			return link.Frame{Mismatch: link.PartyMismatch}, sigtran.ErrRoute
+		}
+		path.Remote = d.routes.entries[i].cfg.ID
+	} else if parties != (partyPair{r.Calling, r.Called}) {
+		return link.Frame{Mismatch: link.PartyMismatch}, sigtran.ErrRoute
+	}
+	if notice {
+		return link.Frame{}, sigtran.ErrNotice
+	}
+	return link.Frame{Path: path, Data: payload}, nil
 }

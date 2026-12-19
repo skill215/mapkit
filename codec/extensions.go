@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Gateway and relay extension handling and bounded SRI-SM diagnostics.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-18
 
 package codec
 
@@ -70,6 +70,14 @@ func (d *Diagnostics) add(v Diagnostic) {
 // InspectSRISM runs the same strict frame decoder with diagnostics
 // enabled. It does not perform transaction or request-dependent checks.
 func InspectSRISM(data []byte) (Diagnostics, error) {
+	return InspectSRISMWithProfile(data, SRISMLegacy)
+}
+
+// InspectSRISMWithProfile applies the selected reply set during inspection.
+func InspectSRISMWithProfile(data []byte, p SRISMProfile) (Diagnostics, error) {
+	if !p.Valid() {
+		return Diagnostics{}, ErrParameter
+	}
 	e, err := ParseEnvelope(data)
 	if err != nil {
 		return Diagnostics{}, err
@@ -79,7 +87,7 @@ func InspectSRISM(data []byte) (Diagnostics, error) {
 	case Begin:
 		_, err = e.srismBegin(&d)
 	case Continue, End:
-		_, err = e.srismResponse(&d)
+		_, err = e.srismResponse(p, &d)
 	case Abort:
 		_, err = e.abortCause(&d)
 	}

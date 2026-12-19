@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Socket-free static profile, alias, setup stage, withdrawal and failure race tests.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-19
 
 //go:build linux && mapkit_sctp
 
@@ -153,7 +153,12 @@ func TestSIGTRANEndpointProfile(t *testing.T) {
 	c.Outbound.Scope = c.Inbound.Scope
 	c.Mode, c.Remote, c.Depth = SIGTRANListen, c.Local, 65536
 	want, _ := sigtran.MaxPayload(c.Outbound.Called, c.Outbound.Calling)
-	if limit, err := c.validate("local"); err != nil || limit != want {
+	inbound, _ := sigtran.MaxPayload(c.Inbound.Called, c.Inbound.Calling)
+	scopes, err := c.dataScopes(Optional[uint32]{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in, limit, err := c.validate("local", scopes); err != nil || in != inbound || limit != want {
 		t.Fatal(limit, err)
 	}
 	key := sigtranKey(c.Inbound.Scope)
@@ -375,7 +380,7 @@ func TestSIGTRANEndpointRetirement(t *testing.T) {
 		d.failRead = true
 		next := startControlled(t, t.Context(), n, cfg, d)
 		<-next.Done()
-		if next.Status().Generation <= generation || next.Err() != ErrTransport || !next.peer.TransportStats().DriverFailed {
+		if next.Status().Generation <= generation || next.Err() != ErrTransport || !next.ports[0].peer.TransportStats().DriverFailed {
 			t.Fatal(next.Status(), next.Err())
 		}
 		fresh := startControlled(t, t.Context(), n, cfg, controlled(SIGTRANUnblocked))

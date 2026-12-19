@@ -3,7 +3,7 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Go integration examples, MAP requests, standalone codecs and Linux SIGTRAN links.
-SPDX-AI-Date: 2026-12-17
+SPDX-AI-Date: 2026-12-19
 -->
 
 # Using mapkit in a Go application
@@ -13,6 +13,11 @@ SPDX-AI-Date: 2026-12-17
 Start with the [single-file program](#send-and-answer-one-request) to
 see a complete exchange. For a service that handles multiple requests,
 use [Serve and typed callbacks](#api-and-lifecycle).
+
+For v0.3.0 see [IPSP and directional DATA](sigtran-ipsp.md),
+[shared bindings](sigtran-bindings.md), [binding diagnostics](sigtran-evidence.md)
+and [opt-in SRI-SM errors](srism-absent.md). The [upgrade notes](../CHANGELOG.md#v030)
+list the unchanged defaults.
 
 - **Calls** · [Asynchronous methods](#send-and-receive-map-requests) · [Errors and cancellation](#errors-and-cancellation) · [Limits and ownership](#limits-and-ownership)
 - **Data** · [Fields and routes](#fields-and-routes) · [Standalone codec](#standalone-codec) · [SMS payloads](#prepare-an-sms-payload)
@@ -36,14 +41,14 @@ can act as both endpoints. [The package example](../example_test.go) runs
 the same exchange under `go test`. A long-running service can instead
 run [a handler](../examples/srism/main.go) on a separate goroutine.
 
-For the v0.2.0 tag, save the program as `main.go` in an empty directory
+For the v0.3.0 tag, save the program as `main.go` in an empty directory
 and run these commands there. To test a checkout before tagging,
 run `go test -run '^ExamplePeer_SubmitSRISM$' .` in the repository root.
 
 ```sh
 export GOWORK=off GOTOOLCHAIN=local
 go mod init example.org/mapkit-demo
-go get github.com/skill215/mapkit@v0.2.0
+go get github.com/skill215/mapkit@v0.3.0
 go mod tidy
 go run -mod=readonly .
 ```
@@ -200,8 +205,9 @@ on workers sharing a queue.
   `ForwardSMResult`, `ForwardSMError`, `AlertServiceCentreResult`,
   `AlertServiceCentreError`, `ReportSMDeliveryStatusResult`,
   `ReportSMDeliveryStatusError`, `ReadyForSMResult` and `ReadyForSMError`.
-  They arrive with a nil Go
-  error. Type-switch on the reply.
+  The [K12 profile](srism-absent.md) adds `SRISMAbsentSubscriberSM` on
+  explicitly enabled paths. They arrive with a nil Go error. Type-switch
+  on the reply.
 - **TCAP failures** appear as Go errors. Use `errors.As` for `UserAbort`,
   `ProviderAbort`, `DialogueRefusal` and `ComponentReject`.
 - **Local failures** include `ErrTimeout`, `ErrTransport` and context

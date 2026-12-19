@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: ForwardSM error sets, typed parameters and request-dependent retransmission checks.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-18
 
 package codec
 
@@ -77,7 +77,8 @@ type SMDeliveryFailureParam struct {
 	Extensions     Extensions
 }
 
-// AbsentSubscriberSMParam carries MT diagnostics and optional MAP Time.
+// AbsentSubscriberSMParam is shared by MT and SRI. Only MT permits the
+// requested retransmission time and user identifier.
 type AbsentSubscriberSMParam struct {
 	Diagnostic, AdditionalDiagnostic Optional[uint8]
 	IMSI, UserIdentifierAlert        string
@@ -156,30 +157,7 @@ func (e ForwardSMError) marshal(p Procedure) ([]byte, error) {
 		if e.Code != AbsentSubscriberSM {
 			return nil, ErrParameter
 		}
-		c, err := v.Extensions.encode()
-		if err != nil {
-			return nil, err
-		}
-		w := wire.AbsentSubscriberSMParam{ExtensionContainer: c, RequestedRetransmissionTime: timeBytes(v.RequestedRetransmissionTime)}
-		if n, ok := v.Diagnostic.Get(); ok {
-			w.AbsentSubscriberDiagnosticSM = new(int64(n))
-		}
-		if n, ok := v.AdditionalDiagnostic.Get(); ok {
-			w.AdditionalAbsentSubscriberDiagnosticSM = new(int64(n))
-		}
-		if v.IMSI != "" {
-			if !decimal(v.IMSI, 6) {
-				return nil, ErrParameter
-			}
-			w.Imsi = new(digits(v.IMSI, 6))
-		}
-		if v.UserIdentifierAlert != "" {
-			if !decimal(v.UserIdentifierAlert, 6) {
-				return nil, ErrParameter
-			}
-			w.UserIdentifierAlert = new(digits(v.UserIdentifierAlert, 6))
-		}
-		return encoded(w.MarshalBER())
+		return marshalAbsentSMParam(v)
 	case SystemFailureParam:
 		if e.Code != SystemFailure {
 			return nil, ErrParameter
@@ -236,6 +214,33 @@ func (e ForwardSMError) marshal(p Procedure) ([]byte, error) {
 		}
 	}
 	return nil, ErrParameter
+}
+
+func marshalAbsentSMParam(v AbsentSubscriberSMParam) ([]byte, error) {
+	c, err := v.Extensions.encode()
+	if err != nil {
+		return nil, err
+	}
+	w := wire.AbsentSubscriberSMParam{ExtensionContainer: c, RequestedRetransmissionTime: timeBytes(v.RequestedRetransmissionTime)}
+	if n, ok := v.Diagnostic.Get(); ok {
+		w.AbsentSubscriberDiagnosticSM = new(int64(n))
+	}
+	if n, ok := v.AdditionalDiagnostic.Get(); ok {
+		w.AdditionalAbsentSubscriberDiagnosticSM = new(int64(n))
+	}
+	if v.IMSI != "" {
+		if !decimal(v.IMSI, 6) {
+			return nil, ErrParameter
+		}
+		w.Imsi = new(digits(v.IMSI, 6))
+	}
+	if v.UserIdentifierAlert != "" {
+		if !decimal(v.UserIdentifierAlert, 6) {
+			return nil, ErrParameter
+		}
+		w.UserIdentifierAlert = new(digits(v.UserIdentifierAlert, 6))
+	}
+	return encoded(w.MarshalBER())
 }
 
 // CheckRetransmission checks the MT request budget for an absent-subscriber
