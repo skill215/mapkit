@@ -43,6 +43,8 @@ jobs:
           go mod download
           go mod verify
           go mod tidy -diff
+          # The isolated consumer needs .info files even for graph-only modules.
+          go list -mod=readonly -m -json all > /dev/null
           git diff --exit-code -- go.mod go.sum
       - name: Keep native transport packages out of offline builds
         run: |

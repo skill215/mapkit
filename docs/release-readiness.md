@@ -97,9 +97,14 @@ export GOWORK=off GOTOOLCHAIN=local
 go mod download
 go mod verify
 go mod tidy -diff
+go list -mod=readonly -m -json all > /dev/null
 python3 -B scripts/test_check_candidate.py -v
 python3 scripts/check_candidate.py --worktree
 ```
+
+Populate the full module metadata before switching to the file proxies.
+On a cold cache, `go mod download` alone leaves out the `.info` files
+for graph-only dependencies needed by the consumer's module listing.
 
 For release checks and CI, run `python3 scripts/check_candidate.py`
 without `--worktree`. The [script](../scripts/check_candidate.py)

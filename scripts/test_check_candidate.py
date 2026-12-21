@@ -190,6 +190,8 @@ class CandidateTest(unittest.TestCase):
         self.assertIn(f'--title "mapkit {version}"', workflow)
         self.assertIn(f"/blob/{version}/docs/api-{version}.md", workflow)
         self.assertIn("python3 scripts/check_candidate.py --release", workflow)
+        self.assertLess(workflow.index("go list -mod=readonly -m -json all"),
+                        workflow.index("python3 scripts/check_candidate.py"))
         self.assertIn("github.event.created && !github.event.deleted", workflow)
         self.assertIn("needs.test.outputs.release_commit", workflow)
         self.assertIn("--verify-tag", workflow)
