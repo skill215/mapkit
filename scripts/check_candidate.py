@@ -1,8 +1,8 @@
 # SPDX-AI-Disclosure: ai-generated
 # SPDX-AI-Model: GPT-6
 # SPDX-AI-Provider: OpenAI
-# SPDX-AI-Scope: Candidate inventory, v0.1.0 and v0.2.0 client compatibility and local or public Go consumer verification.
-# SPDX-AI-Date: 2026-12-19
+# SPDX-AI-Scope: Candidate inventory, v0.1.0 through v0.3.0 client compatibility and local or public Go consumer verification.
+# SPDX-AI-Date: 2026-12-21
 
 """Verify a local candidate, public HEAD revision or release tag. Nothing is published."""
 
@@ -17,17 +17,24 @@ import tempfile
 import zipfile
 
 MODULE = "github.com/skill215/mapkit"
-VERSION = "v0.0.0-localtest"
-RELEASE = "v0.3.0"
+# Consumer previews must not retarget publication of the reviewed release.
+CANDIDATE = "v0.4.0"
+VERSION = CANDIDATE + "-localtest"
+RELEASE = "v0.4.0"
 # Pin the actual release commit. A movable branch or regenerated API file
 # cannot supply the clients used to prove backward compatibility.
 BASELINES = {
+    "v0.3.0": "6af07eec1a5f314fef53836341beadfded262b29",
     "v0.1.0": "c1eb336be0d189ce2a88d2170ca9219f3863db0a",
     "v0.2.0": "ec238d9a9eb2bc7ed2e989298c62ea3d25ecb3c9",
 }
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ("alert", "correlation", "failures", "forward", "hss", "ready", "report", "routing", "sigtran", "sms", "srism")
 REQUIRED = {
+    "docs/roadmap/v0.4.0.md", "docs/roadmap/v0.4.0-acceptance.md",
+    "interop.go", "lookup.go", "internal/dialogue/lookup.go", "interop_example_test.go",
+    "codec/lab_mo.go", "codec/lookup.go", "codec/lookup_parameters.go", "codec/lookup_test.go",
+    "interop_test.go", "interop_ingress_test.go", "sigtran_interop_linux_test.go",
     "go.mod", "go.sum", ".go-version", "LICENSE", "README.md", "AI_DISCLOSURE.md",
     "CHANGELOG.md", ".github/workflows/ci.yml", ".gitignore", "scripts/check_candidate.py",
     "scripts/test_check_candidate.py", "examples/loopback/main_linux.go",
@@ -53,7 +60,7 @@ REQUIRED = {
     "internal/legacycheck/main_test.go", "codec/legacy_test.go", "legacy_ingress_test.go",
     *(f"codec/testdata/k13-{op}-{frame}.hex" for op in ("sri", "imsi")
       for frame in ("begin", "result", "unknown")),
-    f"docs/api-{RELEASE}.md", "internal/apicheck/main.go", "internal/apicheck/main_test.go",
+    f"docs/api-{CANDIDATE}.md", "internal/apicheck/main.go", "internal/apicheck/main_test.go",
     "docs/release-readiness.md", "docs/validation.md", "docs/benchmarks.md",
     "docs/roadmap/v0.2.0.md", "docs/roadmap/v0.2.0-acceptance.md", "examples/correlation/main_test.go",
     "call_info_test.go", "call_info_internal_test.go", "docs/call-identity.md",
@@ -169,6 +176,10 @@ def release_version(revision):
                     f"refs/tags/{RELEASE}^{{commit}}")
     if commit != revision:
         raise SystemExit(f"{RELEASE} does not identify the checked-out commit")
+    main = output("git", "--no-replace-objects", "rev-parse", "--verify",
+                  "refs/remotes/origin/main^{commit}")
+    if main != revision:
+        raise SystemExit("origin/main does not identify the checked-out release commit")
     return RELEASE
 
 
@@ -265,6 +276,12 @@ def consume(tmp, snapshot, revision=None, release=False, loopback_binary=None):
         write_clients(demo / name, clients)
     go("mod", "tidy")
     go("mod", "verify")
+    modules = go("list", "-m", "-json", "all", capture=True)
+    if '"Replace":' in modules:
+        raise SystemExit("Unexpected replacement in consumer module graph")
+    graph = go("mod", "graph", capture=True)
+    print(f"Module graph SHA-256 {hashlib.sha256(graph.encode()).hexdigest()}", flush=True)
+    print(graph, flush=True)
     selected = json.loads(go("list", "-m", "-json", MODULE, capture=True))
     if selected["Version"] != version or "Replace" in selected:
         raise SystemExit("Module selection changed after tidy")

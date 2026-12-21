@@ -3,12 +3,12 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: K10 static binding configuration, admission, routing and verification.
-SPDX-AI-Date: 2026-12-19
+SPDX-AI-Date: 2026-12-21
 -->
 
 # Static shared bindings
 
-**v0.3.0 · K10** · [Configuration and two-process example](../sigtran_shared_process_linux_test.go) · [Public API](api-v0.3.0.md) · [B1–B6 contract](roadmap/v0.3.0.md#external-acceptance-matrix)
+**v0.3.0 · K10** · [Configuration and two-process example](../sigtran_shared_process_linux_test.go) · [Public API](api-v0.4.0.md) · [B1–B6 contract](roadmap/v0.3.0.md#external-acceptance-matrix)
 
 Use `OpenAssociation` on Linux with `-tags mapkit_sctp` to carry
 multiple services over one ASP/SGP or [IPSP Single Exchange](sigtran-ipsp.md)
@@ -45,8 +45,8 @@ direction. The Node has room for other services when one reaches two.
    all bindings share the same provisioned inbound and outbound DATA
    scopes. The activation RC remains explicit even when DATA omits it.
 3. Set `Originate` and `Receive` independently. A nil list allows all six
-   procedures subject to capabilities. An empty list denies every
-   procedure. A denied start returns `ErrConfig` and no Call. A denied
+   procedures subject to capabilities. An empty list denies those six.
+   New grants are separate. A denied start returns `ErrConfig` and no Call. A denied
    inbound Begin never enters `Node.Receive`. Responses follow the
    admitting binding even when it cannot originate a new Begin.
 4. After `a.WaitReady(ctx)`, G can call `a.Peer("home")` for SRI-SM
@@ -56,6 +56,46 @@ direction. The Node has room for other services when one reaches two.
 5. Closing any Peer retires the entire association. Wait for `a.Done()`
    before reopening the same IDs. Obtain fresh handles. A failed write
    may have reached the peer. No binding is retried on another path.
+
+## Sharing an SRI route
+
+In v0.4.0 use `OpenIPSPWithInterop` with the same activation and
+[DATA settings](sigtran-ipsp.md#explicit-data-rc-selection) as
+`OpenIPSPWithDataRC`. This example assumes three provisioned bindings
+in order, with independent exact inbound and outbound SCCP pairs.
+`msc` originates MO and receives MT. `hlr7` receives sendIMSI v2.
+`hlr8` receives both SRI versions on one route.
+
+```go
+msc, hlr7, hlr8 := &cfg.Bindings[0], &cfg.Bindings[1], &cfg.Bindings[2]
+msc.Originate = []mapkit.Procedure{mapkit.MORelayV3}
+msc.Receive = []mapkit.Procedure{mapkit.MTRelayV3}
+hlr7.Originate, hlr7.Receive = []mapkit.Procedure{}, []mapkit.Procedure{}
+hlr8.Originate = []mapkit.Procedure{}
+hlr8.Receive = []mapkit.Procedure{mapkit.GatewayV3SRISM}
+policies := map[string]mapkit.InteropPolicy{
+    msc.ID:  {AllowLabMOWithoutIMSI: true}, // test sender only
+    hlr7.ID: {Receive: mapkit.LookupAccess{SendIMSIv2: true}},
+    hlr8.ID: {Receive: mapkit.LookupAccess{Phase1SRISM: true}, AllowSharedSRISM: true},
+}
+a, err := mapkit.OpenIPSPWithInterop(ctx, node, cfg, activationRC, nil, policies)
+```
+
+Use a single binding only if both complete SRI paths coincide. Explicitly
+list Gateway v3 for each overlapping direction. Nil base permissions
+cannot acknowledge sharing. A v3 Begin stripped of its Dialogue Portion
+can be byte-identical to a valid phase 1 Begin. For strict isolation give
+each version a distinct pair in both directions, use empty base lists
+on the phase 1 path and omit `AllowSharedSRISM`. The flag is invalid
+without overlap. Never infer a version from SSN or try another decoder
+after a failure. Keep the v3 reply profile map separate.
+
+Check the open error, wait for readiness and obtain the peer by ID.
+Use `a.BindingInterop(id)` alongside `a.BindingStatus(id)`. Retain
+`a` to read the same policy after `a.Done()`, even when another
+association reuses the ID. An unknown ID returns `ErrConfig`.
+[Executable IPSP tests](../sigtran_interop_linux_test.go) cover both
+layouts, translated returns and ownership across reconnection.
 
 ## Dispatch and limits
 

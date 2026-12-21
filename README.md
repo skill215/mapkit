@@ -3,7 +3,7 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Public overview, installation, operation index, examples and links to integration and validation guides.
-SPDX-AI-Date: 2026-12-19
+SPDX-AI-Date: 2026-12-21
 -->
 
 <h1 align="center">mapkit</h1>
@@ -23,7 +23,9 @@ Build a **MAP client**, answer requests with **typed Go handlers**, or
 **decode frames offline**. mapkit manages TCAP dialogues, request deadlines
 and reply matching. Your application supplies subscriber data and routing rules.
 
-**New in v0.3.0** · [IPSP Single Exchange](docs/sigtran-ipsp.md) · [Directional DATA RC](docs/sigtran-ipsp.md#explicit-data-rc-selection) · [Static shared bindings](docs/sigtran-bindings.md) · [Binding identity and diagnostics](docs/sigtran-evidence.md) · [SRI-SM absent subscriber](docs/srism-absent.md) · [Frozen K9–K11 contract](docs/roadmap/v0.3.0-acceptance.md) · [Public API](docs/api-v0.3.0.md)
+**New in v0.4.0** · [Opt-in originator lookups](docs/usage.md#opt-in-originator-lookups) · [Lab MO without IMSI](docs/forward-sm.md#lab-mo-without-imsi) · [Shared SRI paths](docs/sigtran-bindings.md#sharing-an-sri-route) · [Public API](docs/api-v0.4.0.md)
+
+**v0.3.0** · [IPSP Single Exchange](docs/sigtran-ipsp.md) · [Directional DATA RC](docs/sigtran-ipsp.md#explicit-data-rc-selection) · [Static shared bindings](docs/sigtran-bindings.md) · [Binding identity and diagnostics](docs/sigtran-evidence.md) · [SRI-SM absent subscriber](docs/srism-absent.md) · [Frozen K9–K11 contract](docs/roadmap/v0.3.0-acceptance.md) · [Public API](docs/api-v0.3.0.md)
 
 **New in v0.2.0** · [Track an outbound call](docs/call-identity.md) · [Diagnose discarded traffic](docs/diagnostics.md) · [Open one side of a SIGTRAN link](docs/usage.md#open-one-side-of-a-sigtran-association)
 
@@ -31,15 +33,15 @@ and reply matching. Your application supplies subscriber data and routing rules.
 
 ## Quick start
 
-With [Go 1.27.5](.go-version), install the v0.3.0 tag in an existing Go module.
+With [Go 1.27.5](.go-version), install the v0.4.0 tag in an existing Go module.
 The example connects an SMS-GMSC and an HLR in memory. No SCTP setup is required.
 
 ```sh
-go get github.com/skill215/mapkit@v0.3.0
+go get github.com/skill215/mapkit@v0.4.0
 go run github.com/skill215/mapkit/examples/srism
 ```
 
-To try a source checkout before tagging, run `go run ./examples/srism`
+To try a source checkout, run `go run ./examples/srism`
 from the repository root.
 
 The first query finds a synthetic subscriber. The second returns a MAP error.
@@ -81,7 +83,7 @@ See [errors and cancellation](docs/usage.md#errors-and-cancellation).
 ## MAP operations
 
 Use a `Peer` method to send a request and `Node.Serve` to dispatch incoming
-requests. All six operations support both roles on memory and Linux loopback links.
+requests. The six default operations support both roles on Memory and Linux loopback links.
 
 | Operation guide | Client method | Handler | Example |
 | --- | --- | --- | --- |
@@ -92,7 +94,18 @@ requests. All six operations support both roles on memory and Linux loopback lin
 | [ReportSM-DeliveryStatus](docs/report-sm-delivery-status.md) | `ReportSMDeliveryStatus` | `OnReportSMDeliveryStatus` | [report](examples/report/main.go) |
 | [ReadyForSM](docs/ready-for-sm.md) | `ReadyForSM` | `OnReadyForSM` | [ready](examples/ready/main.go) |
 
-For [asynchronous calls](docs/usage.md#send-and-receive-map-requests), use
+**K13 requires opt-in.** Grant sendIMSI v2 and phase 1 SRI-SM separately
+with `ConnectMemoryWithInterop` or `OpenIPSPWithInterop`. Dispatch both with
+`Node.Receive` and use `Done` directly for outbound calls. See the
+[Memory examples](interop_example_test.go) and the
+[shared IPSP example and wire checks](sigtran_interop_linux_test.go).
+Both direct lookups support success and parameterless local error 1.
+
+**K14 is experimental.** Ordinary MO requires IMSI. For a lab negative
+test only, grant MO and `AllowLabMOWithoutIMSI` and call
+`StartLabMOWithoutIMSI` with the separate request type.
+
+For the six default operations and their [asynchronous calls](docs/usage.md#send-and-receive-map-requests), use
 `Submit…` to receive one outcome or `Start…` to track acceptance and request
 an Abort. For [manual dispatch](docs/usage.md#api-and-lifecycle), use `Node.Receive`.
 
@@ -144,7 +157,7 @@ A successful reply can omit the operation code. See the [codec guide](docs/usage
 > and one explicit routing context. An ASP requires DAVA for its outbound DPC.
 > Each TCAP message must [fit one SCCP UDT](docs/forward-sm.md#will-the-message-fit).
 > Reconnect explicitly. The library never replays requests.
-> [Isolated consumer tests](docs/validation.md#v030-consumer-acceptance) exercised the library with mapsim.
+> [Library acceptance](docs/validation.md#v040-library-acceptance) covers isolated peers and sanitized samples.
 > Tieto HD interoperability remains unverified. Reordered SCCP UDT fields
 > and MP 4 [remain rejected](docs/roadmap/relay-captures.md#isolated-differences).
 
@@ -164,8 +177,9 @@ vectors, memory exchanges, Linux loopback and independent peers.
 
 ## Documentation
 
-- **Integration** · [Usage guide](docs/usage.md) · [Go reference](https://pkg.go.dev/github.com/skill215/mapkit) · [v0.3.0 API](docs/api-v0.3.0.md) · [Upgrade from v0.2.0](CHANGELOG.md#v030) · [Architecture](docs/architecture.md) · [TCAP failures](docs/tcap-failures.md)
+- **Integration** · [Usage guide](docs/usage.md) · [Go reference](https://pkg.go.dev/github.com/skill215/mapkit) · [v0.4.0 API](docs/api-v0.4.0.md) · [Upgrade from v0.3.0](CHANGELOG.md#v040) · [Architecture](docs/architecture.md) · [TCAP failures](docs/tcap-failures.md)
 - **Protocol** · [SRI-SM fields](docs/srism-fields.md) · [SMS TPDUs](docs/sms.md) · [SIGTRAN](docs/sigtran.md) · [TS 29.002 V19.1.0 and V17.3.0](docs/roadmap/v0.1.0.md#scope)
+- **Interop** · [v0.4.0 originator lookups and lab MO](docs/roadmap/v0.4.0.md) · [Evidence and acceptance plan](docs/roadmap/v0.4.0-acceptance.md)
 - **Project** · [Changelog](CHANGELOG.md) · [v0.3.0 scope](docs/roadmap/v0.3.0.md) · [v0.2.0 plan](docs/roadmap/v0.2.0.md) · [Release checks](docs/release-readiness.md) · [AI disclosure](AI_DISCLOSURE.md) · [Apache-2.0](LICENSE)
 
 Use keyed struct literals while the v0 API evolves. For bug reports,

@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Generation-scoped, bidirectional in-memory connections and reader shutdown.
-// SPDX-AI-Date: 2026-12-18
+// SPDX-AI-Date: 2026-12-21
 
 package mapkit
 
@@ -42,8 +42,23 @@ func ConnectMemoryWithSRISMProfile(a, b *Node, depth int, profile SRISMProfile) 
 }
 
 func connectMemory(a, b *Node, depth int, caps PeerCapabilities, profile SRISMProfile) (*Peer, *Peer, error) {
-	if !profile.Valid() || a == nil || b == nil || a.cfg.ID == b.cfg.ID || depth < 1 || depth > 65536 {
+	e := MemoryEndpoint{Capabilities: caps, SRISM: profile}
+	return ConnectMemoryWithInterop(a, b, depth, e, e)
+}
+
+// ConnectMemoryWithInterop installs immutable, independent grants on each end.
+// Granting a lookup on one end does not authorize the opposite end.
+func ConnectMemoryWithInterop(a, b *Node, depth int, lcfg, rcfg MemoryEndpoint) (*Peer, *Peer, error) {
+	if !lcfg.SRISM.Valid() || !rcfg.SRISM.Valid() || a == nil || b == nil || a.cfg.ID == b.cfg.ID || depth < 1 || depth > 65536 {
 		return nil, nil, ErrConfig
+	}
+	la, err := compileAdmission(lcfg.Originate, lcfg.Receive, lcfg.Interop, a.cfg.MaxInbound)
+	if err != nil {
+		return nil, nil, err
+	}
+	ra, err := compileAdmission(rcfg.Originate, rcfg.Receive, rcfg.Interop, b.cfg.MaxInbound)
+	if err != nil {
+		return nil, nil, err
 	}
 	unlock := lockPair(a, b)
 	defer unlock()
@@ -62,9 +77,10 @@ func connectMemory(a, b *Node, depth int, caps PeerCapabilities, profile SRISMPr
 		return nil, nil, ErrConfig
 	}
 	c := &connection{done: make(chan struct{})}
-	l := a.attachLocked(left, c, caps)
-	r := b.attachLocked(right, c, caps)
-	l.srismProfile, r.srismProfile = profile, profile
+	l := a.attachLocked(left, c, lcfg.Capabilities)
+	r := b.attachLocked(right, c, rcfg.Capabilities)
+	l.srismProfile, r.srismProfile = lcfg.SRISM, rcfg.SRISM
+	l.admission, r.admission = &la, &ra
 	c.close = sync.OnceFunc(func() {
 		unlock := lockPair(a, b)
 		close(c.done)

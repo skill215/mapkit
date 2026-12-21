@@ -3,7 +3,7 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: MT and MO relay v3 wire contracts, public API, upstream review and application boundary.
-SPDX-AI-Date: 2026-12-17
+SPDX-AI-Date: 2026-12-21
 -->
 
 # MT-ForwardSM and MO-ForwardSM
@@ -71,6 +71,43 @@ live link, an oversized Begin that reached local submission returns a
 Call with `BeginEnqueued == false` and increments `TransportStats().Oversized`.
 Read [Done](call-identity.md#submission-and-completion) once for the outcome,
 normally `ErrTransport`. There is no SCCP segmentation or automatic retry.
+
+## Lab MO without IMSI
+
+Ordinary `MOForwardSMRequest` always requires IMSI on send. For an
+authorized negative test only, use a separate `LabMOWithoutIMSIRequest`
+with service centre, originating MSISDN and an MO SMS-SUBMIT TPDU.
+The encoding omits the whole field. Empty or sentinel digits cannot
+select this mode. Inbound decoding still distinguishes absence from
+an invalid field. See [wire scope](roadmap/v0.4.0.md#standards-and-k14).
+
+Grant `MORelayV3` and `AllowLabMOWithoutIMSI` explicitly. A nil
+origination list includes MO, an empty list excludes it. With `a`
+ready and `peer` obtained from `a.Peer(id)`, preflight the exact
+Begin on this generation. A fixed length subtraction fails at BER
+boundaries.
+
+```go
+status, err := a.BindingStatus(id)
+if err != nil {
+    return err
+}
+wire, err := (codec.LabMOWithoutIMSIBegin{
+    OTID: "\x00\x00\x00\x01", InvokeID: 1, Request: req,
+}).Marshal()
+if err != nil {
+    return err
+}
+if len(wire) > status.OutboundBudget {
+    return fmt.Errorf("MO needs %d bytes, budget %d", len(wire), status.OutboundBudget)
+}
+call, err := peer.StartLabMOWithoutIMSI(ctx, req)
+```
+
+Start checks authorization and the final budget. Check its error and
+consume any returned Call's `Done` once. An oversized Begin is never
+enqueued and ends in `ErrTransport`. A transport error alone does
+not identify a size failure. See the [Memory example](../interop_example_test.go).
 
 ## Request rules
 

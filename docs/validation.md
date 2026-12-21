@@ -3,12 +3,12 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Evidence matrix, synthetic fixture provenance and validation commands.
-SPDX-AI-Date: 2026-12-19
+SPDX-AI-Date: 2026-12-21
 -->
 
 # Validation
 
-Start with the [v0.3.0 consumer acceptance](#v030-consumer-acceptance)
+Start with [v0.4.0 library acceptance](#v040-library-acceptance)
 and the [release checks](release-readiness.md#release-gates).
 
 See [K7.2 call identity](#k72-call-identity), [K7.1 discard diagnostics](#k71-discard-diagnostics),
@@ -24,11 +24,59 @@ policy checks and isolated exchanges](srism-absent.md#verification).
 
 [K13 legacy lookup checks](roadmap/k13-legacy-lookups.md#reproduce-offline)
 cover synthetic wire samples, rejection at the public codec boundary and
-Memory isolation. Neither legacy profile is enabled in the runtime.
+Memory isolation. Both legacy profiles require opt-in on v0.4.0.
 The separate [isolated IP-SM-GW run](roadmap/k13-legacy-lookups.md#ip-sm-gw-relay-observations)
 confirmed MO acknowledgement and MT receipt. The MT acknowledgement
 failed. The MAP side used local queues, so the independent-peer column
 below is unchanged.
+
+## v0.4.0 library acceptance
+
+2026-12-21, Go 1.27.5 on Linux amd64. The [protocol and runtime
+matrix](roadmap/v0.4.0-acceptance.md#candidate-checks) covers K13a,
+K13b and K14 alongside the original operations and K9–K12. Both
+323-file snapshots below include uncommitted work on `6af07ee`.
+The second adds refusal isolation, tests, examples, package documentation
+and the regenerated [API](api-v0.4.0.md). Each local consumer uses a fresh
+cache. Keep release metadata and public checksums separate.
+
+| Input | Inventory SHA-256 |
+| --- | --- |
+| First consumer review | `824f58a1678dac5ddf706ca45a5dcc78d4b906743347c2d9a82c25e981c59c6d` |
+| After R1, used to build both guest binaries | `7c50d684ff10ceab54db604969224065a9e7aec45b4e2903d5b8cdbb962336e7` |
+
+- **Compatibility**. The original candidate accepted an AC 26.2 refusal
+  on old Abort and SRI inspection entry points. The [fixed input](../codec/lookup_test.go)
+  again yields `ErrDialogue` there. Only `SendIMSIAbort` accepts that
+  refusal. [Memory tests](../interop_ingress_test.go) reject wrong owners,
+  DTIDs and contexts, including after a Gateway Continue, and allow the
+  matching End or refusal. All 654 v0.3.0 declarations remain available.
+- **Offline and Memory**. Both builds passed vet, build and shuffled
+  race tests, with 258 default and 314 tagged top-level passes.
+  Repeated the focused matrix ten times and the refusal tests 100 times.
+  All eleven CI fuzz targets passed with a budget of 100,000 inputs each.
+  The [sample package](roadmap/v0.4.0-acceptance.md#samples-before-freeze)
+  passed 68 checksums, 37 OpenSSL trees, five legacycheck pairs and
+  byte-exact re-encoding of 34 sanitized messages and three constructed
+  controls. A separate probe passed 4,096 signed Invoke and TID width checks.
+- **Independent module**. A file proxy and empty module cache selected
+  the reviewed bytes without a workspace or replacements. Current clients
+  plus the original v0.1.0, v0.2.0 and v0.3.0 clients passed 120 package
+  runs across both builds, with examples and all module files verified.
+- **Q1–Q7**. Each binary ran in three cold boots of a loopback-only
+  QEMU guest. All 35 library and 10 external top-level tests per
+  respective boot passed with no skips, race reports or residual SCTP
+  associations. Strict, HLR/CS and SMSC each ran Dial and Listen. Across
+  36 mixed cases the two processes agreed on 576 call records, including
+  expected disconnects. One pending MO overlapped MT and three HLR
+  queries. The tests covered separate and explicitly shared routes,
+  exact-fit and one-over UDT sizes, retirement, ID reuse and old evidence.
+
+The [release checks](release-readiness.md) compare the final tree to
+this qualification. The independent module still uses mapkit. mapsim
+application adoption and [product replay](roadmap/v0.4.0-acceptance.md#layer-5--mapsim-product-replay)
+follow publication. No new field or independent product verdict follows
+from these tests.
 
 ## v0.3.0 consumer acceptance
 
@@ -1394,7 +1442,7 @@ go mod verify
 go mod tidy -diff
 out=$(mktemp -d)
 go run -mod=readonly ./internal/apicheck > "$out/api.md"
-diff -u docs/api-v0.3.0.md "$out/api.md"
+diff -u docs/api-v0.4.0.md "$out/api.md"
 go build -mod=readonly ./...
 go vet -mod=readonly ./...
 go test -mod=readonly -count=1 -timeout=90s ./...

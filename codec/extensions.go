@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Gateway and relay extension handling and bounded SRI-SM diagnostics.
-// SPDX-AI-Date: 2026-12-18
+// SPDX-AI-Date: 2026-12-21
 
 package codec
 
@@ -89,7 +89,7 @@ func InspectSRISMWithProfile(data []byte, p SRISMProfile) (Diagnostics, error) {
 	case Continue, End:
 		_, err = e.srismResponse(p, &d)
 	case Abort:
-		_, err = e.abortCause(&d)
+		_, err = e.abortCause(&d, false)
 	}
 	if err != nil {
 		return Diagnostics{}, err

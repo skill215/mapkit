@@ -3,10 +3,15 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Protocol and application ownership, API lifecycles and gateway routing boundaries.
-SPDX-AI-Date: 2026-12-19
+SPDX-AI-Date: 2026-12-21
 -->
 
 # Architecture and API contract
+
+v0.4.0 adds [two direct lookups](usage.md#opt-in-originator-lookups)
+and an [experimental MO sender](forward-sm.md#lab-mo-without-imsi).
+Permissions are per direction and peer generation. An originator lookup
+during an MO has its own transaction, timer and decision.
 
 v0.3.0 adds [IPSP Single Exchange](sigtran-ipsp.md) and
 [static shared bindings](sigtran-bindings.md). Each binding has its own

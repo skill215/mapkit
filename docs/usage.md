@@ -3,7 +3,7 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Go integration examples, MAP requests, standalone codecs and Linux SIGTRAN links.
-SPDX-AI-Date: 2026-12-19
+SPDX-AI-Date: 2026-12-21
 -->
 
 # Using mapkit in a Go application
@@ -14,9 +14,10 @@ Start with the [single-file program](#send-and-answer-one-request) to
 see a complete exchange. For a service that handles multiple requests,
 use [Serve and typed callbacks](#api-and-lifecycle).
 
-For v0.3.0 see [IPSP and directional DATA](sigtran-ipsp.md),
+For [v0.4.0 lookups and lab MO](#opt-in-originator-lookups) use a
+Receive loop. For existing transport and Gateway v3 capabilities see [IPSP and directional DATA](sigtran-ipsp.md),
 [shared bindings](sigtran-bindings.md), [binding diagnostics](sigtran-evidence.md)
-and [opt-in SRI-SM errors](srism-absent.md). The [upgrade notes](../CHANGELOG.md#v030)
+and [opt-in SRI-SM errors](srism-absent.md). The [upgrade notes](../CHANGELOG.md#v040)
 list the unchanged defaults.
 
 - **Calls** · [Asynchronous methods](#send-and-receive-map-requests) · [Errors and cancellation](#errors-and-cancellation) · [Limits and ownership](#limits-and-ownership)
@@ -41,14 +42,14 @@ can act as both endpoints. [The package example](../example_test.go) runs
 the same exchange under `go test`. A long-running service can instead
 run [a handler](../examples/srism/main.go) on a separate goroutine.
 
-For the v0.3.0 tag, save the program as `main.go` in an empty directory
-and run these commands there. To test a checkout before tagging,
+For the v0.4.0 tag, save the program as `main.go` in an empty directory
+and run these commands there. To test a source checkout,
 run `go test -run '^ExamplePeer_SubmitSRISM$' .` in the repository root.
 
 ```sh
 export GOWORK=off GOTOOLCHAIN=local
 go mod init example.org/mapkit-demo
-go get github.com/skill215/mapkit@v0.3.0
+go get github.com/skill215/mapkit@v0.4.0
 go mod tidy
 go run -mod=readonly .
 ```
@@ -181,7 +182,42 @@ Serve requires at least one callback. A missing callback for a supported
 request sends an unrecognized-operation Reject. Use the same handler set
 on workers sharing a queue.
 
+## Opt-in originator lookups
+
+Run the [Memory examples](../interop_example_test.go) with
+`go test -run '^Example(ConnectMemoryWithInterop|Peer_StartPhase1SRISM)$' .`
+from a checkout. The second keeps MO in flight while answering a separate
+phase 1 query. Reserve capacity to receive both directions. A worker
+waiting for MO completion cannot answer that query.
+
+Use `ConnectMemoryWithInterop` with a `MemoryEndpoint` per side or
+[OpenIPSPWithInterop](sigtran-bindings.md#sharing-an-sri-route) with one
+`InteropPolicy` per binding. Grant `Originate` at the caller and `Receive`
+at the responder independently. A zero policy adds no rights. Existing
+lists and the six status slots remain reserved for procedures 1–6.
+
+| Grant | Peer method | Node.Receive type | Respond or ReturnError |
+| --- | --- | --- | --- |
+| `SendIMSIv2` | `StartSendIMSI` | `*SendIMSIInbound` | `SendIMSIResult` or `SendIMSIUnknownSubscriber` |
+| `Phase1SRISM` | `StartPhase1SRISM` | `*Phase1SRISMInbound` | `Phase1SRISMResult` with MSC number or `Phase1SRISMUnknownSubscriber` |
+
+Handle both types in your Receive loop. A competing Serve worker can
+take the request and send a missing-handler Reject. Inspect the request
+and its owner before deciding once. Use `Ignore` for intentional silence,
+and watch the inbound `Done` and `Err` when scheduling delayed work.
+Both profiles use direct End only. On a successful Start, consume
+`call.Done()` once even if `BeginEnqueued` is false. Do not wait for
+`Accepted`. Check `Err` before switching on the typed reply. Local 1
+is a parameterless MAP error. [TCAP refusal](tcap-failures.md#lookup-failures)
+and timeout arrive in `Err`.
+
+For a [lab MO without IMSI](forward-sm.md#lab-mo-without-imsi), grant
+MO origination and `AllowLabMOWithoutIMSI` on the transmitting endpoint.
+Keep the fixture selection with the call. Both MO modes use `MORelayV3`.
+
 ## API and lifecycle
+
+The handler and Continue options below apply to the six original procedures.
 
 | Task | Public API | Contract |
 | --- | --- | --- |

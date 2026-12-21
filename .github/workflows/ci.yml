@@ -1,8 +1,8 @@
 # SPDX-AI-Disclosure: ai-generated
 # SPDX-AI-Model: GPT-6
 # SPDX-AI-Provider: OpenAI
-# SPDX-AI-Scope: Go acceptance, previous release compatibility and publication of the verified v0.3.0 tag.
-# SPDX-AI-Date: 2026-12-19
+# SPDX-AI-Scope: Go acceptance, previous release compatibility and publication of the verified v0.4.0 tag.
+# SPDX-AI-Date: 2026-12-21
 
 name: Offline acceptance
 
@@ -30,7 +30,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          # The compatibility check reads the pinned v0.1.0 and v0.2.0 Git objects.
+          # The compatibility check reads the pinned v0.1.0 through v0.3.0 Git objects.
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
@@ -43,6 +43,8 @@ jobs:
           go mod download
           go mod verify
           go mod tidy -diff
+          # The isolated consumer needs .info files even for graph-only modules.
+          go list -mod=readonly -m -json all > /dev/null
           git diff --exit-code -- go.mod go.sum
       - name: Keep native transport packages out of offline builds
         run: |
@@ -52,10 +54,10 @@ jobs:
             exit 1
           fi
       - run: go build -mod=readonly ./...
-      - name: Compare the default and optional public API with the candidate
+      - name: Compare the default and optional public API with the v0.4.0 inventory
         run: |
           go run -mod=readonly ./internal/apicheck > "$RUNNER_TEMP/mapkit-api.md"
-          diff -u docs/api-v0.3.0.md "$RUNNER_TEMP/mapkit-api.md"
+          diff -u docs/api-v0.4.0.md "$RUNNER_TEMP/mapkit-api.md"
       - run: go vet -mod=readonly ./...
       - run: go test -mod=readonly -count=1 -timeout=90s ./...
       - run: go test -mod=readonly -race -count=1 -timeout=90s ./...
@@ -66,6 +68,8 @@ jobs:
           go build -mod=readonly -tags mapkit_sctp ./...
           go vet -mod=readonly -tags mapkit_sctp ./...
           go test -mod=readonly -tags mapkit_sctp -race -count=10 -shuffle=on -run='^TestSIGTRAN' -skip='^TestSIGTRANLoopback' -timeout=90s .
+      - name: Check opt-in direct lookups, MO omission and independent owners
+        run: go test -mod=readonly -race -shuffle=on -count=10 -run='^Test(Interop|Lookup|LabMO|Legacy)' . ./codec
       - name: Check call identity, enqueue races and concurrent registration
         run: go test -mod=readonly -race -run='^Test(CallInfo|WaitForEnd|ProcedureMatrixMemory|TransportOversizedIsolation)' -shuffle=on -count=20 -timeout=120s .
       - name: Check SRI-SM reply policies, fixed BER vectors and dialogue closure
@@ -82,7 +86,7 @@ jobs:
         env:
           MAPKIT_LOAD_ROUNDS: "100"
         run: go test -mod=readonly -race -run='^TestMixedLoad' -shuffle=on -count=3 -timeout=90s .
-      - name: Verify commit isolation and unchanged v0.1.0 and v0.2.0 clients against the candidate
+      - name: Verify commit isolation and unchanged v0.1.0 through v0.3.0 clients against the candidate
         run: |
           python3 -B scripts/test_check_candidate.py -v
           python3 scripts/check_candidate.py
@@ -91,6 +95,7 @@ jobs:
         timeout-minutes: 10
       - name: Fuzz offline component inspection and SRI-SM decoding
         run: |
+          go test -mod=readonly ./codec -run='^$' -fuzz='^FuzzLookupProfiles$' -fuzztime=100000x -parallel=2
           go test -mod=readonly ./codec -run='^$' -fuzz='^FuzzInspectComponents$' -fuzztime=100000x -parallel=2
           go test -mod=readonly ./codec -run='^$' -fuzz='^FuzzAbsentSRISM$' -fuzztime=100000x -parallel=2
           go test -mod=readonly ./codec -run='^$' -fuzz=FuzzSRISM -fuzztime=100000x -parallel=2
@@ -106,42 +111,43 @@ jobs:
         timeout-minutes: 10
       - name: Verify the published module against the tag
         id: release
-        if: github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0' && !github.event.deleted
+        if: github.event_name == 'push' && github.ref == 'refs/tags/v0.4.0' && !github.event.deleted
         run: |
           python3 scripts/check_candidate.py --release
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   publish:
-    if: github.repository == 'skill215/mapkit' && github.event_name == 'push' && github.ref == 'refs/tags/v0.3.0' && github.event.created && !github.event.deleted
+    if: github.repository == 'skill215/mapkit' && github.event_name == 'push' && github.ref == 'refs/tags/v0.4.0' && github.event.created && !github.event.deleted
     needs: test
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - name: Publish the verified v0.3.0 release
+      - name: Publish the verified v0.4.0 release
         env:
           GH_TOKEN: ${{ github.token }}
           VERIFIED_COMMIT: ${{ needs.test.outputs.release_commit }}
         run: |
           set -euo pipefail
           test -n "$VERIFIED_COMMIT"
-          for ref in main v0.3.0; do
+          for ref in main v0.4.0; do
             test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)" = "$VERIFIED_COMMIT"
           done
-          gh release create v0.3.0 --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --title "mapkit v0.3.0" --notes-file - <<'NOTES'
-          mapkit v0.3.0 adds IPSP Single Exchange, static shared bindings, per-binding diagnostics and opt-in Gateway v3 SRI-SM absentSubscriberSM. It preserves all 603 v0.2.0 declarations, strict defaults and Go 1.27.5.
+          gh release create v0.4.0 --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "mapkit v0.4.0" --notes-file - <<'NOTES'
+          mapkit v0.4.0 adds opt-in sendIMSI v2 and phase 1 SRI-SM for both callers and responders. All 654 v0.3.0 declarations, the six default procedures, Go 1.27.5 and dependency pins are preserved.
 
           ```sh
-          go get github.com/skill215/mapkit@v0.3.0
+          go get github.com/skill215/mapkit@v0.4.0
           ```
 
-          - On Linux with `-tags mapkit_sctp`, use `OpenAssociation` for strict ASP, SGP or IPSP links. Only [OpenIPSPWithDataRC](https://github.com/skill215/mapkit/blob/v0.3.0/docs/sigtran-ipsp.md#explicit-data-rc-selection) enables the HLR/CS and SMSC DATA profiles.
-          - Bind 1–256 services on a static association. Track each generation with `BindingOf`, `Call.Binding` and `BindingStatus`. All bindings share link loss. Reopen explicitly.
-          - Handle local error 6 as a typed MAP reply before enabling an [SRI-SM profile](https://github.com/skill215/mapkit/blob/v0.3.0/docs/srism-absent.md). Legacy callers keep their existing result and UnknownSubscriber behavior.
+          - Select directional grants with `ConnectMemoryWithInterop` or `OpenIPSPWithInterop`. Use `Node.Receive` and await direct replies on `Done`. Both lookups support success and parameterless unknownSubscriber (local 1).
+          - For identical SRI routes, explicitly grant both versions and set `AllowSharedSRISM`. A bare phase 1 Begin can be indistinguishable from a stripped v3 message. Prefer separate routes for isolation.
+          - Ordinary MO requires IMSI. Only an authorized lab sender can use `StartLabMOWithoutIMSI` for negative testing. Check the encoded size against the selected binding's UDT budget.
+          - Existing Abort and SRI inspection stay strict. Use `Envelope.SendIMSIAbort` only for a sendIMSI transaction. No automatic version fallback.
 
-          One Invoke per dialogue and one SCCP UDT per TCAP message. Reordered UDT fields and MP 4 remain rejected. Isolated Linux and mapsim consumer checks do not establish Tieto HD interoperability or product acceptance. Transparent transfer, legacy lookups and fresh MO without IMSI remain out of scope.
+          The checks cover sanitized samples, Memory, an external Go module and isolated Linux SCTP on loopback. mapsim integration, SMS-FW S2 replay and live Tieto HD interoperability remain separate. No transparent transfer, general MAP v1/v2, dynamic routes, reordered UDT fields or MP 4.
 
-          [Upgrade guide](https://github.com/skill215/mapkit/blob/v0.3.0/CHANGELOG.md#v030) · [Public API](https://github.com/skill215/mapkit/blob/v0.3.0/docs/api-v0.3.0.md) · [Validation](https://github.com/skill215/mapkit/blob/v0.3.0/docs/validation.md#v030-consumer-acceptance)
+          [Upgrade guide](https://github.com/skill215/mapkit/blob/v0.4.0/CHANGELOG.md#v040) · [Examples](https://github.com/skill215/mapkit/blob/v0.4.0/interop_example_test.go) · [Public API](https://github.com/skill215/mapkit/blob/v0.4.0/docs/api-v0.4.0.md) · [Validation](https://github.com/skill215/mapkit/blob/v0.4.0/docs/validation.md#v040-library-acceptance)
           NOTES

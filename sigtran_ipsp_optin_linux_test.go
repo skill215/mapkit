@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: External contract for the IPSP-only constructor and directional DATA RC.
-// SPDX-AI-Date: 2026-12-19
+// SPDX-AI-Date: 2026-12-21
 
 //go:build linux && mapkit_sctp
 
@@ -42,6 +42,9 @@ func TestSIGTRANIPSPOptIn(t *testing.T) {
 			a, err := mapkit.OpenIPSPWithDataRC(ctx, n, c, rc, profiles)
 			if a != nil || err != want {
 				t.Fatalf("profile=%d in=%v out=%v activation=%v got (%v, %v), want (nil, %v)", c.Profile, in, out, rc, a, err, want)
+			}
+			if a, err := mapkit.OpenIPSPWithInterop(ctx, n, c, rc, profiles, nil); a != nil || err != want {
+				t.Fatalf("interop changed RC admission: %v, want %v", err, want)
 			}
 			total++
 			if err == context.Canceled {

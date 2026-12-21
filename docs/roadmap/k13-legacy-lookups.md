@@ -3,10 +3,15 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: K13 source and field review, offline sample checks and conditional admission criteria.
-SPDX-AI-Date: 2026-12-19
+SPDX-AI-Date: 2026-12-21
 -->
 
 # K13 · Originator lookup evidence
+
+**2026-12-21 update.** The [S2 ledger](v0.4.0-acceptance.md#s2-ledger)
+qualifies both procedures for the [v0.4.0 release](v0.4.0.md). That plan
+uses K13a for sendIMSI v2 and K13b for phase 1 SRI-SM. The historical
+v0.3.0 evidence below uses the reverse numbering.
 
 **2026-12-19 · Evidence review closed. Both runtime profiles remain deferred.**
 [Stage decision](v0.3.0.md#k13-and-k14--which-mo-test-is-possible) ·

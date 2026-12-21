@@ -3,10 +3,15 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: K11 consumer attribution, rejection semantics and isolated verification.
-SPDX-AI-Date: 2026-12-19
+SPDX-AI-Date: 2026-12-21
 -->
 
 # Binding identity and diagnostics
+
+In v0.4.0 the original six permission slots remain unchanged.
+Read [BindingInterop](sigtran-bindings.md#sharing-an-sri-route) on the
+same association for the two lookup grants, sharing and lab MO.
+A lab transmission has procedure `MORelayV3`. Save its mode separately.
 
 **v0.3.0 · K11** · [Frozen API](roadmap/v0.3.0-acceptance.md#k11--attribution-and-evidence) · [Provisioning](sigtran-bindings.md) · [Consumer tests](../sigtran_evidence_linux_test.go)
 
@@ -153,7 +158,7 @@ python3 -B scripts/check_candidate.py --worktree --loopback-binary "$guestdir/co
 ```
 
 The script verifies the module bytes and runs current and unmodified
-v0.1.0 and v0.2.0 clients against the same local candidate. Install
+v0.1.0 through v0.3.0 clients against the same local candidate. Install
 the resulting executable with its runtime libraries in the [isolated
 Linux guest](validation.md#isolated-linux-evidence). Inside the guest only,
 run the three external K11 cases with the following command.

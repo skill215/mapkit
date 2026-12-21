@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Static associations, binding selection, IPSP initiation, directional DATA RC opt-in and readiness.
-// SPDX-AI-Date: 2026-12-19
+// SPDX-AI-Date: 2026-12-21
 
 //go:build linux && mapkit_sctp
 
@@ -121,6 +121,16 @@ func OpenIPSPWithDataRC(ctx context.Context, n *Node, cfg AssociationConfig, act
 	return openAssociationWithDataRC(ctx, n, cfg, activationRC, profiles, newNativeEndpoint)
 }
 
+// OpenIPSPWithInterop opens one IPSP Single Exchange association with
+// the directional DATA rules of OpenIPSPWithDataRC. Profiles apply to
+// Gateway v3 only. Both ID-keyed maps are copied before registration.
+func OpenIPSPWithInterop(ctx context.Context, n *Node, cfg AssociationConfig, activationRC Optional[uint32], profiles map[string]SRISMProfile, policies map[string]InteropPolicy) (*Association, error) {
+	if cfg.Profile != AssociationIPSPSingle {
+		return nil, ErrConfig
+	}
+	return openAssociationWithInterop(ctx, n, cfg, activationRC, profiles, policies, newNativeEndpoint)
+}
+
 // This role is private to the association constructors. OpenSIGTRAN retains the
 // original closed set of roles even for callers using numeric literals.
 const sigtranIPSP SIGTRANRole = 3
@@ -138,9 +148,12 @@ func openAssociationWithProfiles(ctx context.Context, n *Node, c AssociationConf
 	return openAssociationWithDataRC(ctx, n, c, Optional[uint32]{}, profiles, factory)
 }
 
-// This opener also serves ASP and SGP. Only OpenIPSPWithDataRC can
-// supply an activation RC independently of the two DATA routes.
+// Only IPSP constructors can supply an independent activation RC.
 func openAssociationWithDataRC(ctx context.Context, n *Node, c AssociationConfig, activationRC Optional[uint32], profiles map[string]SRISMProfile, factory endpointFactory) (*Association, error) {
+	return openAssociationWithInterop(ctx, n, c, activationRC, profiles, nil, factory)
+}
+
+func openAssociationWithInterop(ctx context.Context, n *Node, c AssociationConfig, activationRC Optional[uint32], profiles map[string]SRISMProfile, policies map[string]InteropPolicy, factory endpointFactory) (*Association, error) {
 	if len(c.Bindings) == 0 || c.TrafficMode != TrafficLoadshare {
 		return nil, ErrConfig
 	}
@@ -166,7 +179,7 @@ func openAssociationWithDataRC(ctx context.Context, n *Node, c AssociationConfig
 		return nil, ErrConfig
 	}
 	policy := ipspPolicy{up: c.Up, active: c.Active, activationRC: activationRC}
-	l, err := openEndpoint(ctx, n, cfg, policy, c.Bindings, profiles, factory)
+	l, err := openEndpoint(ctx, n, cfg, policy, c.Bindings, profiles, policies, factory)
 	if err != nil {
 		return nil, err
 	}
