@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Operation and application context selection for single-invoke MAP exchanges.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-21
 
 package codec
 
@@ -21,6 +21,8 @@ const (
 	AlertV2
 	GatewayV3ReportSMDeliveryStatus
 	MWDManagementV3
+	IMSIRetrievalV2SendIMSI
+	GatewayV1SRISM
 	procedureLimit
 )
 
@@ -38,6 +40,8 @@ var bindings = [procedureLimit]procedureBinding{
 	AlertV2:                         {gsmmap.ShortMsgAlertContextV2, gsmmap.OpCodeAlertServiceCentre},
 	GatewayV3ReportSMDeliveryStatus: {gatewayV3, gsmmap.OpCodeReportSMDeliveryStatus},
 	MWDManagementV3:                 {gsmmap.MwdMngtContextV3, gsmmap.OpCodeReadyForSM},
+	IMSIRetrievalV2SendIMSI:         {gsmmap.ImsiRetrievalContextV2, gsmmap.OpCodeSendIMSI},
+	GatewayV1SRISM:                  {"", sriSM}, // no Dialogue Portion
 }
 
 func (p Procedure) binding() procedureBinding {
@@ -59,8 +63,30 @@ func (e Envelope) Procedure() (Procedure, error) {
 // Record only definite binding failures. The same public errors also
 // cover missing proposals, linked Invokes and unsupported user information.
 func (e Envelope) procedure(d *EnvelopeInspection) (Procedure, error) {
+	return e.classify(d, false)
+}
+
+// ProcedureWithLookups also recognizes sendIMSI v2 and bare phase 1 SRI.
+// It does not grant receive permission or validate the argument.
+func (e Envelope) ProcedureWithLookups() (Procedure, error) {
+	return e.classify(nil, true)
+}
+
+func (e Envelope) classify(d *EnvelopeInspection, lookups bool) (Procedure, error) {
 	if e.kind != Begin {
 		return 0, ErrTCAP
+	}
+	if e.dialogue == nil && lookups {
+		if len(e.components) != 1 || e.components[0].Invoke == nil || e.components[0].Invoke.LinkedID != nil {
+			return 0, ErrComponent
+		}
+		if e.components[0].Invoke.OpCode != sriSM {
+			if d != nil {
+				d.UnsupportedOperation = true
+			}
+			return 0, ErrComponent
+		}
+		return GatewayV1SRISM, nil
 	}
 	if e.dialogue == nil || e.dialogue.Request == nil {
 		return 0, ErrDialogue
@@ -76,7 +102,11 @@ func (e Envelope) procedure(d *EnvelopeInspection) (Procedure, error) {
 		return 0, ErrComponent
 	}
 	matched := false
-	for p := Procedure(1); p < procedureLimit; p++ {
+	last := MWDManagementV3
+	if lookups {
+		last = IMSIRetrievalV2SendIMSI
+	}
+	for p := Procedure(1); p <= last; p++ {
 		b := bindings[p]
 		if b.context == a.ApplicationContextName {
 			matched = true
@@ -101,9 +131,13 @@ func (e Envelope) procedure(d *EnvelopeInspection) (Procedure, error) {
 }
 
 func marshalBegin(p Procedure, tid TransactionID, id int8, param []byte, info ...tcap.External) ([]byte, error) {
+	var dp *tcap.Dialogue
+	if p != GatewayV1SRISM {
+		dp = &tcap.Dialogue{Request: &tcap.AARQ{ProtocolVersion: tcap.ProtocolVersion1(), ApplicationContextName: p.context(), UserInformation: info}}
+	}
 	return marshalTCAP(&tcap.Begin{
 		OTID:       tcap.TransactionID(tid),
-		Dialogue:   &tcap.Dialogue{Request: &tcap.AARQ{ProtocolVersion: tcap.ProtocolVersion1(), ApplicationContextName: p.context(), UserInformation: info}},
+		Dialogue:   dp,
 		Components: []tcap.Component{{Invoke: &tcap.Invoke{InvokeID: int64(id), OpCode: p.operation(), Parameter: param}}},
 	})
 }

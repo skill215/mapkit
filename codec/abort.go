@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: TCAP Abort sources, Gateway and relay refusal and bounded MAP diagnostics.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-21
 
 package codec
 
@@ -258,20 +258,30 @@ func (v DialogueRefusal) dialogue() (*tcap.Dialogue, error) {
 	return tcap.NewRejectDialogue(ac, diag, info), nil
 }
 
-// Abort decodes an Abort in a supported context. Strict TCAP parsing
-// already checked the AARE result and protocol version.
+// Abort decodes an Abort for the original six procedures. For an
+// outbound sendIMSI v2 transaction use SendIMSIAbort instead.
 func (e Envelope) Abort() (AbortMessage, error) {
+	return e.abort(false)
+}
+
+// SendIMSIAbort decodes an Abort for sendIMSI v2. An AARE refusal must
+// name IMSI retrieval v2. The caller must still match the peer and DTID.
+func (e Envelope) SendIMSIAbort() (AbortMessage, error) {
+	return e.abort(true)
+}
+
+func (e Envelope) abort(sendIMSI bool) (AbortMessage, error) {
 	if e.kind != Abort {
 		return AbortMessage{}, ErrTCAP
 	}
-	cause, err := e.abortCause(nil)
+	cause, err := e.abortCause(nil, sendIMSI)
 	if err != nil {
 		return AbortMessage{}, err
 	}
 	return AbortMessage{DTID: e.dtid, Cause: cause}, nil
 }
 
-func (e Envelope) abortCause(diag *Diagnostics) (AbortCause, error) {
+func (e Envelope) abortCause(diag *Diagnostics, sendIMSI bool) (AbortCause, error) {
 	if e.cause != nil {
 		c, ok := e.cause.AsInt64()
 		if !ok || c < 0 || c > 4 {
@@ -284,6 +294,9 @@ func (e Envelope) abortCause(diag *Diagnostics) (AbortCause, error) {
 		return ProviderAbort{Source: MissingDialogue}, nil
 	}
 	if a := e.dialogue.Response; a != nil {
+		if (a.ApplicationContextName == gsmmap.ImsiRetrievalContextV2) != sendIMSI {
+			return nil, ErrDialogue
+		}
 		return parseRefusal(a, diag)
 	}
 	a := e.dialogue.Abort
@@ -371,6 +384,8 @@ func parseRefusal(a *tcap.AARE, diag *Diagnostics) (AbortCause, error) {
 		v.Procedure = MORelayV3
 	case gsmmap.ShortMsgAlertContextV2:
 		v.Procedure = AlertV2
+	case gsmmap.ImsiRetrievalContextV2:
+		v.Procedure = IMSIRetrievalV2SendIMSI
 	case gsmmap.MwdMngtContextV3:
 		v.Procedure = MWDManagementV3
 	case gsmmap.ShortMsgGatewayContextV1:

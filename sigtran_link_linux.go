@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Public single-ended SIGTRAN configuration, reservations, observation and shutdown.
-// SPDX-AI-Date: 2026-12-19
+// SPDX-AI-Date: 2026-12-21
 
 //go:build linux && mapkit_sctp
 
@@ -152,10 +152,10 @@ func openSIGTRAN(ctx context.Context, n *Node, cfg SIGTRANConfig, factory endpoi
 	if cfg.Role != SIGTRANASP && cfg.Role != SIGTRANSGP {
 		return nil, ErrConfig
 	}
-	return openEndpoint(ctx, n, cfg, ipspPolicy{}, nil, nil, factory)
+	return openEndpoint(ctx, n, cfg, ipspPolicy{}, nil, nil, nil, factory)
 }
 
-func openEndpoint(ctx context.Context, n *Node, cfg SIGTRANConfig, policy ipspPolicy, bindings []BindingConfig, profiles map[string]SRISMProfile, factory endpointFactory) (*SIGTRANLink, error) {
+func openEndpoint(ctx context.Context, n *Node, cfg SIGTRANConfig, policy ipspPolicy, bindings []BindingConfig, profiles map[string]SRISMProfile, policies map[string]InteropPolicy, factory endpointFactory) (*SIGTRANLink, error) {
 	if n == nil || ctx == nil {
 		return nil, ErrConfig
 	}
@@ -166,7 +166,7 @@ func openEndpoint(ctx context.Context, n *Node, cfg SIGTRANConfig, policy ipspPo
 		bindings = []BindingConfig{{ID: cfg.PeerID, LocalService: cfg.PeerID, RemotePeer: cfg.PeerID,
 			Inbound: cfg.Inbound, Outbound: cfg.Outbound, Depth: cfg.Depth, Capabilities: cfg.Capabilities}}
 	}
-	routes, err := compileBindings(n.cfg, cfg, policy.activationRC, bindings, profiles)
+	routes, err := compileBindings(n.cfg, cfg, policy.activationRC, bindings, profiles, policies)
 	if err != nil {
 		return nil, err
 	}

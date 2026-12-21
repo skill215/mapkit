@@ -7,7 +7,7 @@ providers:
 scope: |
   Project-authored protocol and runtime code, tests, synthetic vectors,
   examples, module selection, documentation and CI workflow.
-last-updated: 2026-12-19
+last-updated: 2026-12-21
 ---
 
 # AI disclosure
@@ -199,6 +199,13 @@ attribution, reply policy and relay checks.
 Codex (GPT-6, OpenAI) prepared the v0.3.0 release checks, workflow
 guards, API heading, upgrade instructions and consumer evidence summary.
 Release preparation preserves the accepted runtime, Go tests and fixtures.
+
+Codex (GPT-6, OpenAI) prepared the [v0.4.0 design](docs/roadmap/v0.4.0.md)
+and [acceptance plan](docs/roadmap/v0.4.0-acceptance.md) from the
+consumer's S2 report, standards and local checks. The same model and
+provider implemented the direct lookup codecs, opt-in runtime and lab MO
+profile, refusal isolation, tests, examples, API inventory and release tooling. Consumer
+samples were checked offline. Private captures were not added to the module.
 
 The default covers the hex fixtures. Go sources and tests carry
 file-level `SPDX-AI-*` declarations, following the conventions of

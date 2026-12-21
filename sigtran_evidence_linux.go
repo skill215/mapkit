@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Immutable association attribution, per-binding status and bounded rejection diagnostics.
-// SPDX-AI-Date: 2026-12-19
+// SPDX-AI-Date: 2026-12-21
 
 //go:build linux && mapkit_sctp
 
@@ -48,7 +48,8 @@ type BindingRejections struct {
 	Procedure, Owner, Duplicate, Capacity, Oversized, Queue uint64
 }
 
-// BindingStatus is a value snapshot. Permission indices are Procedure-1.
+// BindingStatus is a value snapshot. The six permission slots use
+// Procedure-1 for IDs 1 through 6. Use BindingInterop for lookup rights.
 // Queued excludes the frame currently in the writer. Dialogues includes
 // outbound waits for End after a completed Invoke. Budgets are TCAP bytes.
 type BindingStatus struct {
@@ -122,6 +123,17 @@ func saturatingSum(x, y uint64) uint64 {
 		return math.MaxUint64
 	}
 	return x + y
+}
+
+// BindingInterop returns the configured rights on this specific association,
+// including after retirement and alias reuse. An unknown ID returns ErrConfig.
+func (a *Association) BindingInterop(id string) (InteropPolicy, error) {
+	table := a.link.evidence.routes
+	i, ok := table.ids[id]
+	if !ok {
+		return InteropPolicy{}, ErrConfig
+	}
+	return table.entries[i].admission.interop, nil
 }
 
 // BindingStatus reports provisioning during setup, then live activity

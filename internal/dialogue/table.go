@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Outbound dialogue ownership, procedure binding and one-shot MAP completion.
-// SPDX-AI-Date: 2026-12-18
+// SPDX-AI-Date: 2026-12-21
 
 // Package dialogue owns TCAP transaction lifetimes for one local endpoint.
 package dialogue
@@ -46,12 +46,14 @@ type CallOf[R any] struct {
 type Outcome = codec.Outcome[codec.SRISMReply]
 
 type completion struct {
-	srism   codec.SRISMReply
-	forward codec.ForwardSMReply
-	alert   codec.AlertServiceCentreReply
-	report  codec.ReportSMDeliveryStatusReply
-	ready   codec.ReadyForSMReply
-	Err     error
+	sendIMSI    codec.SendIMSIReply
+	phase1SRISM codec.Phase1SRISMReply
+	srism       codec.SRISMReply
+	forward     codec.ForwardSMReply
+	alert       codec.AlertServiceCentreReply
+	report      codec.ReportSMDeliveryStatusReply
+	ready       codec.ReadyForSMReply
+	Err         error
 }
 
 type invoke struct {
@@ -300,7 +302,7 @@ func (t *Table) Apply(from link.Peer, r Response) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	p := t.active[r.DTID]
-	out := completion{srism: r.SRISM, forward: r.Forward, alert: r.Alert, report: r.Report, ready: r.Ready}
+	out := completion{sendIMSI: r.SendIMSI, phase1SRISM: r.Phase1SRISM, srism: r.SRISM, forward: r.Forward, alert: r.Alert, report: r.Report, ready: r.Ready}
 	hasComponent := r.HasReply() || r.Reject != nil
 	hasID, id := r.HasReply(), r.InvokeID
 	if v := r.Reject; v != nil {
@@ -322,7 +324,12 @@ func (t *Table) Apply(from link.Peer, r Response) error {
 			return err
 		}
 	}
-	if r.Accept != (p.remote == "") {
+	if p.profile == codec.IMSIRetrievalV2SendIMSI || p.profile == codec.GatewayV1SRISM {
+		// No Continue, accepted state or remote TID in either direct profile.
+		if r.Kind != codec.End || r.OTID != "" || r.Accept != (p.profile == codec.IMSIRetrievalV2SendIMSI) {
+			return codec.ErrDialogue
+		}
+	} else if r.Accept != (p.remote == "") {
 		return codec.ErrDialogue
 	}
 	if r.Kind == codec.Continue {
@@ -370,6 +377,14 @@ func (t *Table) ReceiveAbort(from link.Peer, m codec.AbortMessage) error {
 	}
 	if m.Cause == nil {
 		return codec.ErrDialogue
+	}
+	// Phase 1 never negotiated a dialogue. An AARE refusal or a
+	// dialogue-layer ABRT cannot end this bare transaction.
+	if p.profile == codec.GatewayV1SRISM {
+		v, ok := m.Cause.(codec.ProviderAbort)
+		if !ok || v.Source != codec.TransactionProvider && v.Source != codec.MissingDialogue {
+			return codec.ErrDialogue
+		}
 	}
 	if refusal, refused := m.Cause.(codec.DialogueRefusal); refused {
 		if p.remote != "" || !refusal.Matches(p.profile) {

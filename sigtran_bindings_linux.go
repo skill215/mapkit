@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Static association inventory, exact party keys and admission limits.
-// SPDX-AI-Date: 2026-12-19
+// SPDX-AI-Date: 2026-12-21
 
 //go:build linux && mapkit_sctp
 
@@ -62,29 +62,13 @@ func (cfg SIGTRANConfig) dataScopes(activationRC Optional[uint32]) (dataScopes, 
 	return dataScopes{as: as, inbound: in, outbound: out}, nil
 }
 
-func permissions(list []Procedure) (allowed [6]bool, err error) {
-	if list == nil {
-		for i := range allowed {
-			allowed[i] = true
-		}
-		return allowed, nil
-	}
-	for _, p := range list {
-		if p < GatewayV3SRISM || p > MWDManagementV3 || allowed[p-1] {
-			return allowed, ErrConfig
-		}
-		allowed[p-1] = true
-	}
-	return allowed, nil
-}
-
 func sameLabel(a, b sigtran.Route) bool {
 	return a.OPC == b.OPC && a.DPC == b.DPC && a.NI == b.NI
 }
 
 // compileBindings runs before any reservation or driver call. No caller
 // slices survive this conversion, including non-nil empty permission lists.
-func compileBindings(node Config, cfg SIGTRANConfig, activationRC Optional[uint32], bindings []BindingConfig, profiles map[string]SRISMProfile) (*bindingTable, error) {
+func compileBindings(node Config, cfg SIGTRANConfig, activationRC Optional[uint32], bindings []BindingConfig, profiles map[string]SRISMProfile, policies map[string]InteropPolicy) (*bindingTable, error) {
 	if len(bindings) < 1 || len(bindings) > 256 {
 		return nil, ErrConfig
 	}
@@ -115,24 +99,25 @@ func compileBindings(node Config, cfg SIGTRANConfig, activationRC Optional[uint3
 		if idUsed || inUsed || outbound[out] {
 			return nil, ErrConfig
 		}
-		originate, err := permissions(b.Originate)
-		if err != nil {
-			return nil, err
+		if b.MaxInbound == 0 {
+			b.MaxInbound = node.MaxInbound
 		}
-		receive, err := permissions(b.Receive)
+		admission, err := compileAdmission(b.Originate, b.Receive, policies[b.ID], b.MaxInbound)
 		if err != nil {
 			return nil, err
 		}
 		b.Originate, b.Receive = nil, nil
-		if b.MaxInbound == 0 {
-			b.MaxInbound = node.MaxInbound
-		}
 		if b.MaxPending == 0 {
 			b.MaxPending = node.MaxPending
 		}
 		table.entries[i] = bindingSpec{cfg: b, inboundBudget: inboundBudget, outboundBudget: outboundBudget,
-			admission: peerAdmission{originate: originate, receive: receive, maxInbound: b.MaxInbound}}
+			admission: admission}
 		table.ids[b.ID], table.inbound[in], outbound[out] = i, i, true
+	}
+	for id := range policies {
+		if _, ok := table.ids[id]; !ok {
+			return nil, ErrConfig
+		}
 	}
 	for id, profile := range profiles {
 		i, ok := table.ids[id]

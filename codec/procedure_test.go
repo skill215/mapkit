@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Complete and unambiguous procedure binding checks.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-21
 
 package codec
 
@@ -12,7 +12,7 @@ func TestProcedureBindings(t *testing.T) {
 	seen := make(map[procedureBinding]Procedure)
 	for p := Procedure(1); p < procedureLimit; p++ {
 		b := p.binding()
-		if b.context == "" || b.operation < 0 || seen[b] != 0 {
+		if (b.context == "") != (p == GatewayV1SRISM) || b.operation < 0 || seen[b] != 0 {
 			t.Fatalf("procedure %d has missing or duplicate binding %+v (previous %d)", p, b, seen[b])
 		}
 		seen[b] = p
@@ -26,7 +26,10 @@ func TestProcedureBindings(t *testing.T) {
 		if err != nil {
 			t.Fatal(p, err)
 		}
-		if got, err := env.Procedure(); err != nil || got != p {
+		if got, err := env.Procedure(); p <= MWDManagementV3 && (got != p || err != nil) || p > MWDManagementV3 && (got != 0 || err != ErrDialogue) {
+			t.Fatalf("strict procedure %d resolved as %d: %v", p, got, err)
+		}
+		if got, err := env.ProcedureWithLookups(); err != nil || got != p {
 			t.Fatalf("procedure %d resolved as %d: %v", p, got, err)
 		}
 	}

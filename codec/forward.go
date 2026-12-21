@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: MT and MO relay v3 request contracts, MAP-OPEN and generated argument adapters.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-21
 
 package codec
 
@@ -305,6 +305,18 @@ func (r MOForwardSMRequest) validate() error {
 }
 
 func (r MOForwardSMRequest) argument() (wire.MOForwardSMArg, error) {
+	a, err := r.relayArgument()
+	if err != nil {
+		return a, err
+	}
+	imsi := digits(r.IMSI, 6)
+	if imsi == nil {
+		return a, ErrParameter
+	}
+	a.Imsi = &imsi
+	return a, nil
+}
+func (r MOForwardSMRequest) relayArgument() (wire.MOForwardSMArg, error) {
 	var a wire.MOForwardSMArg
 	if err := r.validate(); err != nil {
 		return a, err
@@ -323,11 +335,6 @@ func (r MOForwardSMRequest) argument() (wire.MOForwardSMArg, error) {
 		return a, err
 	}
 	a.SmRPUI = r.TPDU.Bytes()
-	imsi := digits(r.IMSI, 6)
-	if imsi == nil {
-		return a, ErrParameter
-	}
-	a.Imsi = &imsi
 	if v, ok := r.DeliveryOutcome.Get(); ok {
 		a.SmDeliveryOutcome = new(wire.SMDeliveryOutcome(v))
 	}

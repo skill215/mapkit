@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Structural component inspection and bounded Begin binding diagnostics.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-21
 
 package codec
 
@@ -53,10 +53,20 @@ type EnvelopeInspection struct {
 // Inspect examines an already parsed envelope without decoding its bytes
 // again. Backward messages require the original transaction binding.
 func (e Envelope) Inspect() EnvelopeInspection {
+	return e.inspect(false)
+}
+
+// InspectWithLookups classifies structural failures with the same
+// version selection as ProcedureWithLookups, without admitting traffic.
+func (e Envelope) InspectWithLookups() EnvelopeInspection {
+	return e.inspect(true)
+}
+
+func (e Envelope) inspect(lookups bool) EnvelopeInspection {
 	d := EnvelopeInspection{Components: e.componentForm()}
 	if e.kind == Begin {
-		if _, err := e.procedure(&d); err == nil {
-			// All six supported Begin procedures require an argument.
+		if _, err := e.classify(&d, lookups); err == nil {
+			// All supported Begin procedures require an argument.
 			d.MissingArgument = len(e.components[0].Invoke.Parameter) == 0
 		}
 	}

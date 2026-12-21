@@ -3,10 +3,51 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: Public module releases, compatibility and protocol library changes.
-SPDX-AI-Date: 2026-12-19
+SPDX-AI-Date: 2026-12-21
 -->
 
 # Changelog
+
+## v0.4.0
+
+Install with `go get github.com/skill215/mapkit@v0.4.0`. Go 1.27.5 and
+all dependency pins are unchanged. The [public API](docs/api-v0.4.0.md)
+preserves the 654 v0.3.0 declarations and adds 74 default declarations
+and two more for Linux with `-tags mapkit_sctp`.
+
+- **K13a** adds sendIMSI v2 in both directions. Use IMSI retrieval
+  AC 26.2, local 58 and a direct End with accepting AARE. The result
+  carries an IMSI.
+- **K13b** adds phase 1 sendRoutingInfoForSM in both directions.
+  Both legs omit the Dialogue Portion. Local 45 returns IMSI and the
+  serving MSC number. Both lookups also support parameterless
+  `unknownSubscriber` (local 1). Other errors and location arms are excluded.
+- **K14** adds a [lab-only negative test](docs/forward-sm.md#lab-mo-without-imsi).
+  Ordinary MO still requires IMSI. Only the separate request, method
+  and explicit transmit grant permit runtime omission.
+
+### Upgrade from v0.3.0
+
+Existing constructors retain the six default procedures. For new traffic
+use [directional permissions](docs/usage.md#opt-in-originator-lookups)
+with `ConnectMemoryWithInterop` or `OpenIPSPWithInterop`. Dispatch lookups
+with `Node.Receive`. Await `Done` without waiting for `Accepted`.
+Store `BindingInterop` and `BindingStatus` from the same association.
+[Sharing an SRI route](docs/sigtran-bindings.md#sharing-an-sri-route)
+requires explicit grants and an acknowledgement of wire ambiguity.
+
+`Envelope.Abort` and both SRI inspection functions keep their v0.3.0
+refusal rules. For sendIMSI v2 use `Envelope.SendIMSIAbort`. A wrong
+context cannot settle a call or trigger a retry. There is no general
+v1/v2 negotiation, transparent forwarding or dynamic routing. One Invoke
+and one UDT per TCAP message remain the limits. MP 4 and reordered UDT
+fields remain rejected.
+
+[Library qualification](docs/validation.md#v040-library-acceptance)
+covers prior sanitized messages, Memory, isolated Linux SCTP and an
+external Go consumer. mapsim adoption, the 15 SMS-FW S2 cases on this
+version, Tieto HD interoperability and product regressions require
+separate evidence.
 
 ## v0.3.0
 

@@ -3,7 +3,7 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: K9 integration guidance, isolated wire observations and compatibility results.
-SPDX-AI-Date: 2026-12-19
+SPDX-AI-Date: 2026-12-21
 -->
 
 # IPSP Single Exchange
@@ -22,8 +22,10 @@ kernel for testing, especially on hosts running another SCTP stack.
 Use [OpenIPSPWithDataRC](../sigtran_association_linux.go) when one
 static IPSP AS requires a different RC on DATA than on ASPAC. Use
 `OpenAssociation` or `OpenAssociationWithSRISMProfiles` for the strict
-default. All three constructors take a lifetime context. Only the
-new one accepts the following two additional pairs.
+default. All constructors take a lifetime context.
+For [opt-in lookups or lab MO](sigtran-bindings.md#sharing-an-sri-route),
+`OpenIPSPWithInterop` accepts the same DATA profiles as
+`OpenIPSPWithDataRC`. Other constructors retain strict DATA settings.
 
 | Local endpoint | Activation RC | Inbound DATA RC | Outbound DATA RC | DATA NA |
 | --- | --- | --- | --- | --- |
@@ -495,7 +497,7 @@ git ls-files -co --exclude-standard -z '*.go' | LC_ALL=C sort -z | xargs -0 sha2
 export GOWORK=off GOTOOLCHAIN=local GOPROXY=off MAPKIT_SCTP_LOOPBACK=0
 go mod verify
 go mod tidy -diff
-go run -mod=readonly ./internal/apicheck | diff -u docs/api-v0.3.0.md -
+go run -mod=readonly ./internal/apicheck | diff -u docs/api-v0.4.0.md -
 go vet -mod=readonly ./...
 go vet -mod=readonly -tags mapkit_sctp ./...
 go test -mod=readonly -race -shuffle=on -count=1 -timeout=150s ./...

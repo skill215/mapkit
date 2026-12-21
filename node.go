@@ -2,11 +2,13 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Node limits, peer API and typed synchronous and asynchronous MAP requests.
-// SPDX-AI-Date: 2026-12-18
+// SPDX-AI-Date: 2026-12-21
 
 // Package mapkit provides typed GSM MAP exchanges. The current runtime
 // supports SRI-SM, MT/MO ForwardSM, AlertServiceCentre,
 // ReportSM-DeliveryStatus and ReadyForSM over bounded in-memory links.
+// Explicit interop policies add sendIMSI v2 and phase 1 SRI-SM.
+// Only the separate lab MO sender can omit IMSI.
 // On Linux the mapkit_sctp build tag also enables single-ended SIGTRAN
 // links and an isolated loopback pair for protocol testing.
 package mapkit
@@ -155,6 +157,7 @@ func (n *Node) stopped() bool {
 // Permissions are immutable. The active inbound count is protected by
 // node.mu. Outbound quotas belong to the dialogue table with its timers.
 type peerAdmission struct {
+	interop                               InteropPolicy
 	originate, receive                    [6]bool
 	maxInbound, inbound                   int
 	procedure, owner, duplicate, capacity uint64
@@ -262,8 +265,10 @@ func startCall[R any](p *Peer, profile Procedure, start func(*Node) (dialogue.Ca
 	if n.stopped() || n.peers[p.ID()] != p {
 		return nil, ErrClosed
 	}
-	if p.admission != nil && !p.admission.originate[profile-1] {
-		increment(&p.admission.procedure)
+	if !p.admission.permits(profile, true) {
+		if p.admission != nil {
+			increment(&p.admission.procedure)
+		}
 		return nil, ErrConfig
 	}
 	call, err := start(n)

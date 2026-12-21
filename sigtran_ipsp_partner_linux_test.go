@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Separate SCTP peer for external IPSP management, scope, identity and SRI policy checks.
-// SPDX-AI-Date: 2026-12-19
+// SPDX-AI-Date: 2026-12-21
 
 //go:build linux && mapkit_sctp
 
@@ -150,7 +150,7 @@ func (p *ipspPartner) read(stream uint16) messages.M3UA {
 	}
 }
 
-func (p *ipspPartner) data(index int) codec.Envelope {
+func (p *ipspPartner) payload(index int) []byte {
 	p.t.Helper()
 	m, ok := p.read(1).(*messages.Data)
 	if !ok || m.NetworkAppearance == nil || m.NetworkAppearance.NetworkAppearance() != 8 ||
@@ -170,7 +170,10 @@ func (p *ipspPartner) data(index int) codec.Envelope {
 	if err != nil || !u.ReturnOnError {
 		p.t.Fatal("wrong wire route", index, err)
 	}
-	env, err := codec.ParseEnvelope(u.Payload)
+	return u.Payload
+}
+func (p *ipspPartner) data(index int) codec.Envelope {
+	env, err := codec.ParseEnvelope(p.payload(index))
 	if err != nil {
 		p.t.Fatal(err)
 	}

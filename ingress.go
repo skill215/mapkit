@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: TCAP classification, transaction-bound response decoding and generation-scoped admission.
-// SPDX-AI-Date: 2026-12-18
+// SPDX-AI-Date: 2026-12-21
 
 package mapkit
 
@@ -12,9 +12,9 @@ import (
 	"github.com/skill215/mapkit/internal/link"
 )
 
-// A Continue or End can omit the context and operation. Resolve the
+// A backward message can omit the context and operation. Resolve the
 // outbound profile by exact peer generation and TID before decoding.
-// An accepted inbound transaction permits only a bare End here.
+// An accepted inbound transaction permits a bare End or a non-refusal Abort.
 func (p *Peer) resolveBackward(from link.Peer, env codec.Envelope) (dialogue.Profile, bool) {
 	n := p.node
 	n.mu.Lock()
@@ -29,6 +29,9 @@ func (p *Peer) resolveBackward(from link.Peer, env codec.Envelope) (dialogue.Pro
 	if in := n.accepted[env.DTID()]; in != nil {
 		if in.key.peer != p {
 			p.wrongOwnerLocked()
+		} else if env.Kind() == codec.Abort {
+			// Only the original procedures can accept a Continue.
+			return 0, true
 		} else if !env.IsEmptyEnd() {
 			n.dropLocked(&p.discards.Other)
 		} else if in.availableLocked() == nil {
@@ -60,6 +63,7 @@ func (p *Peer) duplicateLocked() {
 func (p *Peer) deliver(msg link.Message) {
 	env, err := codec.ParseEnvelope(msg.Data)
 	parseFailed := err != nil
+	lookups := p.admission != nil && p.admission.interop.Receive != (LookupAccess{})
 	var request any
 	var procedure codec.Procedure
 	var id int8
@@ -68,11 +72,35 @@ func (p *Peer) deliver(msg link.Message) {
 	if err == nil {
 		switch env.Kind() {
 		case codec.Abort:
+			// A receive grant cannot select a decoder for an outbound call.
+			// Preserve the original decode order on all other peers.
+			if p.admission.permits(codec.IMSIRetrievalV2SendIMSI, true) {
+				profile, ok := p.resolveBackward(msg.From, env)
+				if !ok {
+					return
+				}
+				if profile == codec.IMSIRetrievalV2SendIMSI {
+					abort, err = env.SendIMSIAbort()
+					break
+				}
+			}
 			abort, err = env.Abort()
 		case codec.Begin:
-			procedure, err = env.Procedure()
+			if lookups {
+				procedure, err = env.ProcedureWithLookups()
+			} else {
+				procedure, err = env.Procedure()
+			}
 			if err == nil {
 				switch procedure {
+				case codec.IMSIRetrievalV2SendIMSI:
+					var b codec.SendIMSIBegin
+					b, err = env.SendIMSIBegin()
+					request, id = b.Request, b.InvokeID
+				case codec.GatewayV1SRISM:
+					var b codec.Phase1SRISMBegin
+					b, err = env.Phase1SRISMBegin()
+					request, id = b.Request, b.InvokeID
 				case codec.MWDManagementV3:
 					var b codec.ReadyForSMBegin
 					b, err = env.ReadyForSMBegin()
@@ -106,6 +134,14 @@ func (p *Peer) deliver(msg link.Message) {
 				return
 			}
 			switch profile {
+			case codec.IMSIRetrievalV2SendIMSI:
+				var v codec.SendIMSIEnd
+				v, err = env.SendIMSIEnd()
+				r = dialogue.FromSendIMSI(v)
+			case codec.GatewayV1SRISM:
+				var v codec.Phase1SRISMEnd
+				v, err = env.Phase1SRISMEnd()
+				r = dialogue.FromPhase1SRISM(v)
 			case codec.MWDManagementV3:
 				var v codec.ReadyForSMResponse
 				v, err = env.ReadyForSMResponse()
@@ -135,7 +171,11 @@ func (p *Peer) deliver(msg link.Message) {
 	}
 	var inspection codec.EnvelopeInspection
 	if err != nil && !parseFailed {
-		inspection = env.Inspect()
+		if lookups {
+			inspection = env.InspectWithLookups()
+		} else {
+			inspection = env.Inspect()
+		}
 	}
 	n := p.node
 	n.mu.Lock()
@@ -153,8 +193,10 @@ func (p *Peer) deliver(msg link.Message) {
 	}
 	switch env.Kind() {
 	case codec.Begin:
-		if p.admission != nil && !p.admission.receive[procedure-1] {
-			increment(&p.admission.procedure)
+		if !p.admission.permits(procedure, false) {
+			if p.admission != nil {
+				increment(&p.admission.procedure)
+			}
 			n.dropLocked(&p.discards.Other)
 			return
 		}

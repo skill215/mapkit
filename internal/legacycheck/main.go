@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Offline K13 comparison of sanitized direct SRI v1 and sendIMSI v2 samples.
-// SPDX-AI-Date: 2026-12-18
+// SPDX-AI-Date: 2026-12-21
 
 // Command legacycheck checks one sanitized lookup sample against an
 // independently selected profile and expected fields. It opens no endpoint.
@@ -39,7 +39,7 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	fmt.Println("Direct sample matched. Legacy operation remains disabled in mapkit.")
+	fmt.Println("Direct sample matched. Runtime lookup permissions are separate.")
 }
 
 func run(args []string, in io.Reader) error {

@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Bounded inbound queue, original request identity and direct and continued MAP response handles.
-// SPDX-AI-Date: 2026-12-18
+// SPDX-AI-Date: 2026-12-21
 
 package mapkit
 
@@ -132,6 +132,12 @@ func (n *Node) admitLocked(p *Peer, tid codec.TransactionID, id int8, request an
 	}}
 	var handle Inbound
 	switch r := request.(type) {
+	case SendIMSIRequest:
+		in.profile = codec.IMSIRetrievalV2SendIMSI
+		handle = &SendIMSIInbound{directHandle{in}, r}
+	case Phase1SRISMRequest:
+		in.profile = codec.GatewayV1SRISM
+		handle = &Phase1SRISMInbound{directHandle{in}, r}
 	case ReadyForSMRequest:
 		in.profile = codec.MWDManagementV3
 		handle = &ReadyForSMInbound{in, r}
@@ -287,7 +293,7 @@ func (in *inbound) prepare(r dialogue.Response) (dialogue.Response, error) {
 	if err := r.Check(in.constraints); err != nil {
 		return dialogue.Response{}, err
 	}
-	r.DTID, r.Accept = in.key.tid, !in.accepted
+	r.DTID, r.Accept = in.key.tid, !in.accepted && in.profile != codec.GatewayV1SRISM
 	if r.HasReply() {
 		r.InvokeID = in.info.InvokeID
 	}

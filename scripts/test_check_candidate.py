@@ -2,7 +2,7 @@
 # SPDX-AI-Model: GPT-6
 # SPDX-AI-Provider: OpenAI
 # SPDX-AI-Scope: Candidate isolation and archive tests in disposable Git repositories.
-# SPDX-AI-Date: 2026-12-19
+# SPDX-AI-Date: 2026-12-21
 
 """Exercise the release and preview modes without publishing a module."""
 
@@ -180,12 +180,23 @@ class CandidateTest(unittest.TestCase):
 
     def test_publication_targets_the_reviewed_release(self):
         version = candidate.RELEASE
-        self.assertNotIn(version, candidate.BASELINES)
+        self.assertNotIn(candidate.CANDIDATE, candidate.BASELINES)
+        if candidate.CANDIDATE != version:
+            self.assertIn(version, candidate.BASELINES)
         workflow = (self.repo / ".github/workflows/ci.yml").read_text()
         self.assertEqual(workflow.count(f"github.ref == 'refs/tags/{version}'"), 2)
         self.assertIn(f"for ref in main {version}; do", workflow)
         self.assertIn(f"gh release create {version} ", workflow)
-        self.assertIn(f"diff -u docs/api-{version}.md ", workflow)
+        self.assertIn(f'--title "mapkit {version}"', workflow)
+        self.assertIn(f"/blob/{version}/docs/api-{version}.md", workflow)
+        self.assertIn("python3 scripts/check_candidate.py --release", workflow)
+        self.assertIn("github.event.created && !github.event.deleted", workflow)
+        self.assertIn("needs.test.outputs.release_commit", workflow)
+        self.assertIn("--verify-tag", workflow)
+        self.assertIn(f"diff -u docs/api-{candidate.CANDIDATE}.md ", workflow)
+        if candidate.CANDIDATE != version:
+            self.assertNotIn(f"refs/tags/{candidate.CANDIDATE}", workflow)
+            self.assertNotIn(f"gh release create {candidate.CANDIDATE} ", workflow)
         for name in ("README.md", "CHANGELOG.md", ".github/workflows/ci.yml"):
             with self.subTest(name=name):
                 self.assertIn(f"go get {candidate.MODULE}@{version}", (self.repo / name).read_text())
@@ -193,10 +204,15 @@ class CandidateTest(unittest.TestCase):
     def test_release_tag_must_match_clean_head(self):
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
                  "tag", "--no-sign", "-a", candidate.RELEASE, "-m", "Synthetic release")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.assertEqual(candidate.release_version(candidate.clean_revision()), candidate.RELEASE)
         (self.repo / "README.md").write_text("different revision")
         self.commit()
         with self.assertRaisesRegex(SystemExit, "does not identify"):
+            candidate.release_version(candidate.clean_revision())
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.git("checkout", "--quiet", "--detach", candidate.RELEASE)
+        with self.assertRaisesRegex(SystemExit, "origin/main"):
             candidate.release_version(candidate.clean_revision())
 
 

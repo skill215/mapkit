@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: External IPSP DATA consumer, retained attribution, mixed SRI policies and relay outcomes.
-// SPDX-AI-Date: 2026-12-19
+// SPDX-AI-Date: 2026-12-21
 
 //go:build linux && mapkit_sctp
 
@@ -56,6 +56,7 @@ func TestSIGTRANLoopbackIPSPConsumer(t *testing.T) {
 }
 
 type ipspTrial struct {
+	lookup     *lookupLayout
 	t          *testing.T
 	ctx        context.Context
 	dir        string
@@ -71,6 +72,9 @@ func (x *ipspTrial) record(name string, tid codec.TransactionID, invoke int8) {
 }
 
 func (x *ipspTrial) config() mapkit.AssociationConfig {
+	if x.lookup != nil {
+		return x.lookup.config(x.dial, x.smsc)
+	}
 	c := services("H", true)
 	if x.dial {
 		c.Mode = mapkit.SIGTRANDial
@@ -225,7 +229,15 @@ func (x *ipspTrial) open(n *mapkit.Node, round string, profiles map[string]mapki
 	}
 	owner, stop := context.WithCancel(x.ctx)
 	t.Cleanup(stop)
-	a, err := mapkit.OpenIPSPWithDataRC(owner, n, c, mapkit.Some(uint32(0)), profiles)
+	var a *mapkit.Association
+	var err error
+	if x.lookup == nil {
+		a, err = mapkit.OpenIPSPWithDataRC(owner, n, c, mapkit.Some(uint32(0)), profiles)
+	} else {
+		policies := x.lookup.policies()
+		a, err = mapkit.OpenIPSPWithInterop(owner, n, c, mapkit.Some(uint32(0)), profiles, policies)
+		clear(policies)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

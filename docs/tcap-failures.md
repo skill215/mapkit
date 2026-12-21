@@ -3,7 +3,7 @@ SPDX-AI-Disclosure: ai-generated
 SPDX-AI-Model: GPT-6
 SPDX-AI-Provider: OpenAI
 SPDX-AI-Scope: K2.2 upstream review, application contract, state transitions and wire limits.
-SPDX-AI-Date: 2026-12-16
+SPDX-AI-Date: 2026-12-21
 -->
 
 # TCAP failures and application integration
@@ -111,6 +111,22 @@ For a disconnected peer or expired inbound request, return nil when
 the callback has no independent error. Returning the callback context
 error explicitly ends that worker. See [worker lifetime](architecture.md#worker-lifetime)
 and [transport diagnostics](architecture.md#transport-lifetime).
+
+## Lookup failures
+
+For sendIMSI v2 only, select `Envelope.SendIMSIAbort()` after matching
+the outbound transaction. This accepts an AARE refusal only for AC 26.2.
+The [regression vector](../codec/lookup_test.go) parses as an envelope
+but `Envelope.Abort`, `InspectSRISM` and `InspectSRISMWithProfile`
+return `ErrDialogue` for that refusal, as in v0.3.0. A suggested
+alternative version never initiates a new request.
+
+At runtime the peer generation and exact DTID select the original
+procedure. Completion rechecks ownership and dialogue state. Phase 1
+SRI-SM accepts a transaction provider cause or bare Abort only.
+Neither lookup accepts Continue. The typed inbound handles support
+`Respond`, `ReturnError` and `Ignore`. The original operation table
+below describes the broader Continue and Abort lifecycle.
 
 ## Correlation and state
 

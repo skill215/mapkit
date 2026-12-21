@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Shared response metadata and operation-specific constraints for the dialogue owner.
-// SPDX-AI-Date: 2026-12-16
+// SPDX-AI-Date: 2026-12-21
 
 package dialogue
 
@@ -11,17 +11,19 @@ import "github.com/skill215/mapkit/codec"
 // Response is internal to the runtime. Each decoder supplies only its
 // own typed reply. The table checks the bound profile before completion.
 type Response struct {
-	Profile    Profile
-	Kind       codec.MessageKind
-	OTID, DTID codec.TransactionID
-	Accept     bool
-	InvokeID   int8
-	SRISM      codec.SRISMReply
-	Forward    codec.ForwardSMReply
-	Alert      codec.AlertServiceCentreReply
-	Report     codec.ReportSMDeliveryStatusReply
-	Ready      codec.ReadyForSMReply
-	Reject     *codec.ComponentReject
+	SendIMSI    codec.SendIMSIReply
+	Phase1SRISM codec.Phase1SRISMReply
+	Profile     Profile
+	Kind        codec.MessageKind
+	OTID, DTID  codec.TransactionID
+	Accept      bool
+	InvokeID    int8
+	SRISM       codec.SRISMReply
+	Forward     codec.ForwardSMReply
+	Alert       codec.AlertServiceCentreReply
+	Report      codec.ReportSMDeliveryStatusReply
+	Ready       codec.ReadyForSMReply
+	Reject      *codec.ComponentReject
 }
 
 func FromSRISM(r codec.SRISMResponse) Response {
@@ -45,11 +47,11 @@ func FromReady(r codec.ReadyForSMResponse) Response {
 }
 
 func (r Response) HasReply() bool {
-	return r.SRISM != nil || r.Forward != nil || r.Alert != nil || r.Report != nil || r.Ready != nil
+	return r.SendIMSI != nil || r.Phase1SRISM != nil || r.SRISM != nil || r.Forward != nil || r.Alert != nil || r.Report != nil || r.Ready != nil
 }
 
 func (r Response) checkFamily() error {
-	if r.SRISM != nil && r.Profile != GatewayV3SRISM ||
+	if r.SendIMSI != nil && r.Profile != codec.IMSIRetrievalV2SendIMSI || r.Phase1SRISM != nil && r.Profile != codec.GatewayV1SRISM || r.SRISM != nil && r.Profile != GatewayV3SRISM ||
 		r.Ready != nil && r.Profile != codec.MWDManagementV3 ||
 		r.Report != nil && r.Profile != codec.GatewayV3ReportSMDeliveryStatus ||
 		r.Forward != nil && r.Profile != codec.MTRelayV3 && r.Profile != codec.MORelayV3 ||
@@ -64,6 +66,16 @@ func (r Response) Marshal() ([]byte, error) {
 		return nil, err
 	}
 	switch r.Profile {
+	case codec.IMSIRetrievalV2SendIMSI:
+		if r.Kind != codec.End || r.OTID != "" || !r.Accept {
+			return nil, codec.ErrDialogue
+		}
+		return (codec.SendIMSIEnd{DTID: r.DTID, InvokeID: r.InvokeID, Reply: r.SendIMSI, Reject: r.Reject}).Marshal()
+	case codec.GatewayV1SRISM:
+		if r.Kind != codec.End || r.OTID != "" || r.Accept {
+			return nil, codec.ErrDialogue
+		}
+		return (codec.Phase1SRISMEnd{DTID: r.DTID, InvokeID: r.InvokeID, Reply: r.Phase1SRISM, Reject: r.Reject}).Marshal()
 	case codec.MWDManagementV3:
 		return (codec.ReadyForSMResponse{Kind: r.Kind, OTID: r.OTID, DTID: r.DTID, Accept: r.Accept, InvokeID: r.InvokeID, Reply: r.Ready, Reject: r.Reject}).Marshal()
 	case codec.GatewayV3ReportSMDeliveryStatus:
@@ -92,7 +104,7 @@ func (r Response) Check(c Constraints) error {
 	switch r.Profile {
 	case codec.GatewayV3ReportSMDeliveryStatus:
 		return (codec.ReportSMDeliveryStatusResponse{Reply: r.Report}).CheckServingNodes(c.FailedSMServingNodes)
-	case codec.AlertV2, codec.MWDManagementV3:
+	case codec.AlertV2, codec.MWDManagementV3, codec.IMSIRetrievalV2SendIMSI, codec.GatewayV1SRISM:
 		return nil
 	case GatewayV3SRISM:
 		return (codec.SRISMResponse{Reply: r.SRISM}).CheckSMSFSupport(c.SMSFSupport)

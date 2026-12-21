@@ -2,7 +2,7 @@
 // SPDX-AI-Model: GPT-6
 // SPDX-AI-Provider: OpenAI
 // SPDX-AI-Scope: Typed application callbacks over the shared inbound stream.
-// SPDX-AI-Date: 2026-12-17
+// SPDX-AI-Date: 2026-12-21
 
 package mapkit
 
@@ -76,6 +76,8 @@ func dispatch(ctx context.Context, h Handlers, in Inbound) error {
 	}
 	var err error
 	switch req := in.(type) {
+	case *SendIMSIInbound, *Phase1SRISMInbound:
+		return missing()
 	case *ReadyForSMInbound:
 		if h.OnReadyForSM == nil {
 			return missing()
